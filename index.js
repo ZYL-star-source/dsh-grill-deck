@@ -1,0 +1,388 @@
+/**
+ * dsh-grill-deck — Grill 问答模式插件（Host 半边）
+ *
+ * - 内置三个 grilling 相关技能正文。由于 web 部署把 skill-filesystem 移到了
+ *   preset 作用域层（跨层合并时更近的层整体胜出，与 rank 无关），内置技能
+ *   必须注册到每个 agent 自己的作用域层（agent/created），才能稳定压过用户
+ *   本地同名技能文件；禁用插件即回退到用户文件。
+ * - 注册 grill_round 工具：通过 ctx.userQuestions 弹卡提问，用户点选 + 补充说明。
+ * - 注册 /dsh-grill-deck 命令：切换当前会话的访谈模式。模式指令通过一个全局
+ *   system-prompt section 注入，其 text 为函数，在每次组装时按
+ *   context.agent 判断当前会话是否已武装（未武装返回空串，零提示开销）——
+ *   与 dsh-plan-mode 的 plan:policy section 同一范式。
+ */
+import {
+  GRILLING_SKILL,
+  GRILL_ME_SKILL,
+  GRILL_WITH_DOCS_SKILL
+} from './skills.js';
+import { z } from 'zod';
+
+const name = 'dsh-grill-deck';
+const inject = ['tools', 'userQuestions', 'skills', 'commands', 'agents', 'systemPrompt', 'sessionProjections'];
+
+const MODE_SECTION = 'dsh-grill-deck:mode';
+// 位于 TEAM_POLICY(600) 与 PTC_ONLY(800) 之间：行为性指令在工具指南之前生效
+const MODE_ORDER = 700;
+
+const SKILL_BODIES = {
+  grilling: GRILLING_SKILL,
+  'grill-me': GRILL_ME_SKILL,
+  'grill-with-docs': GRILL_WITH_DOCS_SKILL
+};
+
+const SKILL_DESCRIPTIONS = {
+  grilling: 'Grill the user relentlessly about a plan, decision, or idea. Use when the user wants to stress-test their thinking, or uses any grill trigger phrases.',
+  'grill-me': 'A relentless interview to sharpen a plan or design.',
+  'grill-with-docs': 'A relentless interview to sharpen a plan or design, which also creates docs (ADRs and glossary) as we go.'
+};
+
+const GRILL_ROUND_DESCRIPTION = [
+  'Present the current round of a grilling interview as an interactive answer form the user completes by clicking.',
+  'Call once per round with every frontier question. Each question item needs a stable id, a one-line question summary,',
+  'and 2-5 options; put the recommended answer first and append "(Recommended)" to its label. Carry the complete question',
+  'body (background, tradeoffs, what each option means) in the detail field as Markdown. Set multi_select only when',
+  'several options can apply at once. Wait for the result (the chosen labels plus any free-text notes the user typed)',
+  'before asking the next round.'
+].join(' ');
+
+function skillRegistrations() {
+  return Object.keys(SKILL_BODIES).map((skillName) => ({
+    name: skillName,
+    description: SKILL_DESCRIPTIONS[skillName],
+    source: 'runtime',
+    ...(skillName === 'grilling'
+      ? { whenToUse: 'When the user wants to stress-test a plan, decision, or idea, or uses any grill trigger phrases.' }
+      : { invocation: { modelInvocable: false, userInvocable: true } }),
+    content: SKILL_BODIES[skillName]
+  }));
+}
+
+function validateIds(questions) {
+  const ids = new Set();
+  for (const question of questions) {
+    if (typeof question.id !== 'string' || question.id === '') {
+      throw new Error('each question needs a non-empty string id');
+    }
+    if (ids.has(question.id)) {
+      throw new Error(`question id ${JSON.stringify(question.id)} must be unique within this call`);
+    }
+    ids.add(question.id);
+  }
+}
+
+function questionItems(questions) {
+  return questions.map((question) => ({
+    id: question.id,
+    question: question.question,
+    ...(question.detail !== undefined && question.detail !== '' ? { detail: question.detail } : {}),
+    ...(question.header !== undefined ? { header: question.header } : {}),
+    ...(question.options !== undefined && question.options.length > 0
+      ? { options: question.options.map((option) => ({ ...option })) }
+      : {}),
+    ...(question.multi_select !== undefined ? { multiSelect: question.multi_select } : {})
+  }));
+}
+
+// 这三句是投影的持久化契约：command/done.text 会被 parseModeText 回放成机器状态。
+// 改文案 = 改投影语义，必须同步升 stateVersion 并接受旧会话失忆；不要 i18n。
+const MODE_SWITCH_TEXTS = {
+  'grill-me': '已开启 Grill 问答模式：追问。',
+  'grill-with-docs': '已开启 Grill 问答模式：追问并生成文档。',
+  off: '已关闭 Grill 问答模式。'
+};
+
+/**
+ * 从命令结果文本恢复机器状态（与 MODE_SWITCH_TEXTS 保持同源）。
+ * 只认这三句：解析失败会静默保持原状态，所以这里的字符串不要本地化、不要改写。
+ */
+export function parseModeText(text) {
+  if (typeof text !== 'string') return undefined;
+  if (text.includes('追问并生成文档')) return 'grill-with-docs';
+  if (text.includes('已开启')) return 'grill-me';
+  if (text.includes('已关闭')) return 'none';
+  return undefined;
+}
+
+/** 折叠初值（导出供测试直接使用）。 */
+export function initialGrillMode() {
+  return { pendingCommandId: null, mode: 'none' };
+}
+
+/**
+ * 投影折叠：只认本插件的命令，且只认与本次 run 配对的 done。
+ *
+ * 按 commandId 配对，而不是「任意 done 结算」：两个命令可能重叠（双标签页、
+ * 或点按钮后立刻在输入框键入）。用布尔 pending 时先到的 done 会清掉标记，
+ * 后到的被忽略，投影与内存表就此错位：UI 显示开，模型其实没武装。
+ * 导出为纯函数，供 node:test 直接驱动（见 test/fold.test.js）。
+ */
+export function foldGrillMode(state, event) {
+  if (event.type === 'command/run' && event.data.name === 'dsh-grill-deck') {
+    return state.pendingCommandId === event.data.commandId
+      ? state
+      : { pendingCommandId: event.data.commandId, mode: state.mode };
+  }
+  if (event.type === 'command/done'
+    && state.pendingCommandId !== null
+    && event.data.commandId === state.pendingCommandId) {
+    const mode = parseModeText(event.data.text);
+    return { pendingCommandId: null, mode: mode === undefined ? state.mode : mode };
+  }
+  return state;
+}
+
+/** 会话投影：从命令事件推导当前武装模式，供客户端零查询订阅显示。 */
+const grillModeProjectionDefinition = {
+  key: 'grillMode',
+  // 2：pending 布尔 → pendingCommandId（按命令配对），旧 checkpoint 失效后从日志重折，模式不丢
+  stateVersion: 2,
+  stateSchema: z.object({
+    pendingCommandId: z.string().nullable(),
+    mode: z.enum(['none', 'grill-me', 'grill-with-docs'])
+  }).strict(),
+  init: initialGrillMode,
+  apply: foldGrillMode,
+  wire: {
+    viewSchema: z.object({
+      mode: z.enum(['none', 'grill-me', 'grill-with-docs'])
+    }).strict(),
+    view: (state) => ({ mode: state.mode })
+  }
+};
+
+function apply(ctx) {
+  const disposers = [];
+  const armed = new Map(); // sessionId -> mode
+  const agentSkills = new Map(); // sessionId -> dispose
+
+  function modeSectionText(skillName) {
+    return [
+      `The user switched this session into the 「${skillName}」 Grill Q&A interview mode (dsh-grill-deck). Obey the interview instructions below while the mode stays on; present every round through the grill_round answer card.`,
+      SKILL_BODIES[skillName]
+    ].join('\n\n');
+  }
+
+  // 按 agent 注册内置技能：注册到 agent 自己的作用域层（合并链最近层，压过 preset 层的用户文件）
+  let warnedSkillsUnavailable = false;
+  function registerSkillsForAgent(agent) {
+    const agentCtx = agent && agent.ctx;
+    const skills = agentCtx && typeof agentCtx.get === 'function' ? agentCtx.get('skills') : undefined;
+    if (agent === undefined || agentCtx === undefined || skills === undefined
+      || typeof agentCtx.effect !== 'function' || typeof skills.register !== 'function') {
+      if (!warnedSkillsUnavailable && agent !== undefined) {
+        warnedSkillsUnavailable = true;
+        ctx.logger.warn('dsh-grill-deck: agent scope has no usable skills service; built-in grill skills were not registered for it');
+      }
+      return;
+    }
+    const id = agent.id;
+    if (agentSkills.has(id)) return;
+    const dispose = agentCtx.effect(() => {
+      const stops = skillRegistrations().map((skill) => skills.register(skill));
+      return () => {
+        for (const stop of stops) {
+          try { stop(); } catch {}
+        }
+      };
+    }, 'dsh-grill-deck: agent skills');
+    agentSkills.set(id, dispose);
+  }
+
+  // 从会话日志回放武装状态：使行为态（内存表）与显示态（投影）在重启后保持一致
+  function rearmFromLog(agent) {
+    const session = agent && agent.session;
+    if (session === undefined || armed.has(agent.id)) return;
+    let state;
+    try {
+      state = ctx.sessionProjections.stateOf(session, 'grillMode');
+    } catch (error) {
+      ctx.logger.warn('dsh-grill-deck: failed to replay the armed mode from the session log: %o', error);
+      return;
+    }
+    if (state !== undefined && state.mode !== 'none') {
+      armed.set(agent.id, state.mode);
+    }
+  }
+
+  // 1) 全局层也注册一份（作为无作用域查询的兜底；会话查询由 agent 层版本胜出）
+  for (const skill of skillRegistrations()) {
+    disposers.push(ctx.skills.register(skill));
+  }
+
+  // 1.5) 会话投影：先于 agent 回放注册，客户端订阅显示当前武装模式（随会话日志回放）
+  const unregisterProjection = ctx.sessionProjections.register(grillModeProjectionDefinition);
+  if (typeof unregisterProjection === 'function') disposers.push(unregisterProjection);
+
+  // 2) 已存在的 agent 立即注册并回放武装状态；后续 agent 在 agent/created 里处理
+  for (const agent of ctx.agents.list()) {
+    registerSkillsForAgent(agent);
+    rearmFromLog(agent);
+  }
+  disposers.push(ctx.on('agent/created', (payload) => {
+    const agent = payload && payload.agent;
+    registerSkillsForAgent(agent);
+    rearmFromLog(agent);
+  }));
+  disposers.push(ctx.on('agent/disposed', (payload) => {
+    const id = payload && payload.agent ? payload.agent.id : undefined;
+    if (id === undefined) return;
+    const skillEntry = agentSkills.get(id);
+    if (skillEntry !== undefined) {
+      try { skillEntry(); } catch {}
+      agentSkills.delete(id);
+    }
+    armed.delete(id);
+  }));
+
+  // 3) 模式指令 section（全局注册，text 按当前组装的会话条件输出）
+  disposers.push(ctx.systemPrompt.section({
+    name: MODE_SECTION,
+    order: MODE_ORDER,
+    text: (context) => {
+      const id = context && context.agent ? context.agent.id : undefined;
+      const mode = id === undefined ? undefined : armed.get(id);
+      return mode === undefined ? '' : modeSectionText(mode);
+    }
+  }));
+
+  // 4) grill_round 工具：阻塞等待用户在弹卡中点选回答（阻塞式，同 ask_user_question）
+  disposers.push(ctx.tools.register({
+    name: 'grill_round',
+    description: GRILL_ROUND_DESCRIPTION,
+    parameters: {
+      type: 'object',
+      required: ['questions'],
+      properties: {
+        questions: {
+          type: 'array',
+          description: 'The whole frontier of this round, one item per question.',
+          items: {
+            type: 'object',
+            required: ['id', 'question'],
+            properties: {
+              id: { type: 'string', description: 'Stable id for this question; echoed in the answer.' },
+              question: { type: 'string', description: 'One-line summary of the question shown on the card, prefixed with its question number (e.g. "Q1 - ...") so it matches the numbered text version.' },
+              detail: {
+                type: 'string',
+                description: 'The complete question body in Markdown: background, the tradeoffs, and what each option means. Put the full context here so the user can decide from the card alone.'
+              },
+              header: { type: 'string', description: 'Optional short heading, such as "Round 2".' },
+              options: {
+                type: 'array',
+                description: '2-5 choices; put the recommended answer first and append "(Recommended)" to its label.',
+                items: {
+                  type: 'object',
+                  required: ['label'],
+                  properties: {
+                    label: { type: 'string', description: 'Short user-facing option label.' },
+                    description: {
+                      type: 'string',
+                      description: 'The key tradeoff or difference this choice implies; may span a few sentences for complex options. Shown under the option on the card.'
+                    }
+                  }
+                }
+              },
+              multi_select: { type: 'boolean', description: 'Whether the user may select more than one option. Defaults to false.' }
+            }
+          }
+        }
+      }
+    },
+    output: {
+      schema: {
+        type: 'object',
+        required: ['answers'],
+        properties: {
+          answers: {
+            type: 'array',
+            description: 'One item per question: the chosen labels and any free-text notes the user typed.',
+            items: {
+              type: 'object',
+              required: ['id', 'selected'],
+              properties: {
+                id: { type: 'string', description: 'Stable question id echoed from the request.' },
+                selected: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: 'Selected option labels; empty with no custom means the user skipped this question.'
+                },
+                custom: { type: 'string', description: 'Optional free-text notes (补充说明) the user typed.' }
+              }
+            }
+          }
+        }
+      },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }]
+    },
+    async execute(args, exec) {
+      if (!Array.isArray(args.questions) || args.questions.length === 0) {
+        throw new Error('grill_round requires at least one question');
+      }
+      validateIds(args.questions);
+      if (exec.agent === undefined) {
+        throw new Error('grill_round requires a live agent session');
+      }
+      const result = await ctx.userQuestions.ask({
+        questions: questionItems(args.questions),
+        agent: exec.agent,
+        signal: exec.signal,
+        wait: { callId: exec.callId }
+      });
+      return {
+        answers: result.answers.map((answer) => ({
+          id: answer.id,
+          selected: [...answer.selected],
+          ...(answer.custom !== undefined ? { custom: answer.custom } : {})
+        }))
+      };
+    }
+  }));
+
+  // 5) /dsh-grill-deck 命令：武装/解除当前会话的访谈模式（返回人类可读文案）
+  disposers.push(ctx.commands.register({
+    name: 'dsh-grill-deck',
+    description: '查看或切换 Grill 问答模式（追问 / 追问并生成文档 / 关）',
+    recordInput: false,
+    handler: async (invocation) => {
+      const sessionId = invocation.agent && invocation.agent.id;
+      const input = String(invocation.rawInput || '').trim();
+      if (sessionId === undefined) {
+        return { kind: 'error', text: 'dsh-grill-deck: this session has no live agent.' };
+      }
+      if (input === '') {
+        const mode = armed.get(sessionId);
+        return {
+          kind: 'success',
+          text: mode === undefined
+            ? 'Grill 问答模式：关'
+            : `Grill 问答模式：${mode === 'grill-with-docs' ? '追问并生成文档' : '追问'}`
+        };
+      }
+      if (input === 'off') {
+        armed.delete(sessionId);
+        return { kind: 'success', text: MODE_SWITCH_TEXTS.off };
+      }
+      const skillName = input.split(/\s+/u)[0];
+      if (SKILL_BODIES[skillName] === undefined) {
+        return { kind: 'error', text: 'usage: /dsh-grill-deck <grilling|grill-me|grill-with-docs|off>' };
+      }
+      armed.set(sessionId, skillName);
+      const mode = skillName === 'grill-with-docs' ? 'grill-with-docs' : 'grill-me';
+      return { kind: 'success', text: MODE_SWITCH_TEXTS[mode] };
+    }
+  }));
+
+  return () => {
+    armed.clear();
+    for (const dispose of agentSkills.values()) {
+      try { dispose(); } catch {}
+    }
+    agentSkills.clear();
+    for (const dispose of disposers) {
+      try { dispose(); } catch {}
+    }
+  };
+}
+
+export { apply, inject, name };

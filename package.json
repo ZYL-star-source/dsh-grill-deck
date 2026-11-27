@@ -1,0 +1,69 @@
+{
+  "name": "dsh-grill-deck",
+  "version": "0.0.1",
+  "description": "Grill 问答模式插件：输入框内的开关一键把会话切换为追问访谈模式，每轮问题以弹卡呈现，点选选项回答并可附补充说明，免逐字输入。｜A Grill Q&A mode plugin: a switch inside the composer arms a session for relentless interviews; every round pops the answer card with clickable options and optional free-text notes.",
+  "icon": "./icon.svg",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ZYL-star-source/dsh-grill-deck.git"
+  },
+  "homepage": "https://github.com/ZYL-star-source/dsh-grill-deck#readme",
+  "bugs": {
+    "url": "https://github.com/ZYL-star-source/dsh-grill-deck/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "grill",
+    "interview",
+    "qa",
+    "question-card",
+    "user-questions"
+  ],
+  "type": "module",
+  "engines": {
+    "dsh": "^0.2.1-rc.3"
+  },
+  "scripts": {
+    "test": "node --test --experimental-test-isolation=none"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "skills.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "compatibility": {
+      "dshReleases": {
+        "0.2.1-rc.3": "compatible",
+        "0.2.1-rc.2": "compatible",
+        "0.2.0-rc.2": "compatible",
+        "0.1.7-rc.2": "incompatible"
+      }
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-ui-tool"
+      ]
+    }
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}
