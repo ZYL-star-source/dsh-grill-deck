@@ -42,6 +42,36 @@ Restart DeepSeek Harness after installing.
 
 The mode is per session: arming it in one conversation leaves every other conversation alone.
 
+## Configuration
+
+The language of the mode dropdown's options is a two-layer setting:
+
+| Layer | Where | Applies |
+|---|---|---|
+| User preference | **Settings → Grill Q&A Card** (stored in `$DSH_HOME/dsh-grill-deck/config.json`) | this machine, immediately |
+| Deployment default | the plugin's `optionsLanguage` Cordis config | the whole deployment / profile |
+
+The user preference wins over the deployment default. Open Settings → Grill Q&A Card, pick 跟随界面语言 / 中文 / English, press Save: the composer dropdown follows at once, no page refresh.
+
+The deployment default lives in a DSH patch-layer file — `$DSH_HOME/cordis.patch.yml` (every profile) or one profile's own `cordis.patch.yml`:
+
+```yaml
+- id: dsh-grill-deck
+  name: dsh-grill-deck
+  config:
+    optionsLanguage: en
+```
+
+DSH hot-reloads that patch layer; a saved user preference still wins over it.
+
+| Value | Dropdown options |
+|---|---|
+| `auto` (default) | Follow the interface language |
+| `zh` | 关 / 追问 / 追问并生成文档 |
+| `en` | Off / Interview / Interview + Docs |
+
+The setting covers the dropdown option labels and the current-mode word on the trigger. The trigger tooltip, the tool-call row, the answer card, the command's reply text and the mode instruction injected into the session keep their own wording.
+
 ## How it works
 
 The mode instruction is not a stored flag; it is produced on every request assembly. When the mode is off, that text is empty, so an unused mode costs no tokens.

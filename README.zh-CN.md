@@ -42,6 +42,36 @@ dsh plugin --profile web add dsh-grill-deck
 
 模式按会话生效：A 会话开着追问，B 会话不受影响。
 
+## 配置
+
+下拉菜单的选项语言分两层：
+
+| 层 | 在哪改 | 作用范围 |
+|---|---|---|
+| 用户偏好 | **设置 → Grill 问答卡**（存到 `$DSH_HOME/dsh-grill-deck/config.json`） | 本机，保存即生效 |
+| 部署默认值 | 插件的 `optionsLanguage` Cordis 配置 | 整个部署 / profile |
+
+用户偏好压过部署默认值。打开 设置 → Grill 问答卡，选「跟随界面语言 / 中文 / English」，点保存 —— 输入框那个下拉立刻跟着变，不用刷新页面。
+
+部署默认值写在 DSH 的补丁层文件里 —— `$DSH_HOME/cordis.patch.yml`（所有 profile 生效）或某个 profile 自己的 `cordis.patch.yml`：
+
+```yaml
+- id: dsh-grill-deck
+  name: dsh-grill-deck
+  config:
+    optionsLanguage: en
+```
+
+DSH 会热加载这一层补丁；即便如此，设置页里存过的用户偏好仍然优先。
+
+| 取值 | 下拉选项 |
+|---|---|
+| `auto`（默认） | 跟随界面语言 |
+| `zh` | 关 / 追问 / 追问并生成文档 |
+| `en` | Off / Interview / Interview + Docs |
+
+这一项只管下拉选项文案和触发器上显示当前模式的那个词。触发器的 tooltip、工具调用行、问题卡、命令返回文案，以及注入会话的模式指令，都保持各自的固定措辞。
+
 ## 它怎么工作
 
 模式指令不是一个存下来的开关，而是每次组装请求时现算的一段系统提示词；没开模式时这段是空的，不占 token。

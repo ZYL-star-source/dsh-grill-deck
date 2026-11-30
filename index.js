@@ -10,7 +10,14 @@
  *   system-prompt section 注入，其 text 为函数，在每次组装时按
  *   context.agent 判断当前会话是否已武装（未武装返回空串，零提示开销）——
  *   与 dsh-plan-mode 的 plan:policy section 同一范式。
+ * - 部署配置 optionsLanguage（auto / zh / en）只决定客户端下拉选项的语言。浏览器
+ * - 部署配置 optionsLanguage（auto / zh / en）决定客户端下拉选项的语言，分两层：
+ *   cordis config 是部署默认值，`$DSH_HOME/dsh-grill-deck/config.json` 是用户在
+ *   「设置 → Grill 问答卡」里存下的偏好；后者压过前者。
  */
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import {
   GRILLING_SKILL,
   GRILL_ME_SKILL,
@@ -24,6 +31,33 @@ const inject = ['tools', 'userQuestions', 'skills', 'commands', 'agents', 'syste
 const MODE_SECTION = 'dsh-grill-deck:mode';
 // 位于 TEAM_POLICY(600) 与 PTC_ONLY(800) 之间：行为性指令在工具指南之前生效
 const MODE_ORDER = 700;
+
+/**
+ * 下拉选项语言的可取值。
+ * auto = 跟随界面语言（浏览器 document.documentElement.lang），zh / en 强制覆盖。
+ */
+const OPTIONS_LANGUAGES = ['auto', 'zh', 'en'];
+
+/**
+ * 用户偏好的落盘位置：`$DSH_HOME/dsh-grill-deck/config.json`。
+ * 与 dsh-home-paths 同一套约定（$DSH_HOME 优先，否则 ~/.dsh）；本插件不依赖那个包，
+ * 因为它是链接进 profile 的第三方插件，裸包名不一定解析得到。
+ */
+const PREFERENCE_DIR_NAME = 'dsh-grill-deck';
+const PREFERENCE_FILE_NAME = 'config.json';
+const PREFERENCE_ROUTE = '/dsh-grill-deck/preferences';
+
+/**
+ * 部署配置项（cordis.patch.yml 的 config）：客户端下拉选项的**默认**语言。
+ *
+ * 外层 default 是必需的：Cordis 用 standard-schema 校验「用户原文」，未配置时原文就是
+ * undefined，而 zod 的 object 不接受 undefined —— 没有外层 default 会让插件在没写
+ * config 的部署里直接校验失败、整块功能不加载。
+ */
+export const Config = z.object({
+  optionsLanguage: z.enum(OPTIONS_LANGUAGES).default('auto')
+}).default({ optionsLanguage: 'auto' });
+
 
 const SKILL_BODIES = {
   grilling: GRILLING_SKILL,
@@ -56,6 +90,98 @@ function skillRegistrations() {
       : { invocation: { modelInvocable: false, userInvocable: true } }),
     content: SKILL_BODIES[skillName]
   }));
+}
+
+/**
+ * DSH 用户数据根目录：$DSH_HOME 优先，否则 ~/.dsh（与 dsh-home-paths 同约定）。
+ * @param env - 环境变量表，测试可注入。
+ * @returns 绝对路径。
+ */
+export function dshHomeDir(env = process.env) {
+  const configured = typeof env.DSH_HOME === 'string' ? env.DSH_HOME.trim() : '';
+  return configured === '' ? join(homedir(), '.dsh') : configured;
+}
+
+/** 用户偏好的文件路径（导出供测试与文档使用）。 */
+export function preferenceFilePath(env = process.env) {
+  return join(dshHomeDir(env), PREFERENCE_DIR_NAME, PREFERENCE_FILE_NAME);
+}
+
+/**
+ * 校验一份偏好文档：只认已知取值，其余一律 undefined。
+ * 绝不把坏值兜底成 auto —— 那会让"写坏了"看起来像"就是这样"。
+ * @param raw - 已解析的 JSON 值。
+ * @returns 规范化后的偏好，或 undefined（不可用）。
+ */
+export function normalizePreference(raw) {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const value = raw.optionsLanguage;
+  return OPTIONS_LANGUAGES.includes(value) ? { optionsLanguage: value } : undefined;
+}
+
+/**
+ * 读用户偏好。文件缺失、读不动、或内容不合法都返回 undefined，调用方回落到部署默认值。
+ * @param file - 偏好文件路径。
+ * @param warn - 诊断输出（仅用于"文件存在但坏了"，缺失是正常状态）。
+ */
+async function readPreference(file, warn) {
+  let text;
+  try {
+    text = await readFile(file, 'utf8');
+  } catch (error) {
+    if (error !== null && typeof error === 'object' && error.code === 'ENOENT') return undefined;
+    warn(`dsh-grill-deck: cannot read ${file}; falling back to the deployment default: %o`, error);
+    return undefined;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    warn(`dsh-grill-deck: ${file} is not valid JSON; falling back to the deployment default`);
+    return undefined;
+  }
+  const preference = normalizePreference(parsed);
+  if (preference === undefined) {
+    warn(`dsh-grill-deck: ${file} has no valid optionsLanguage; falling back to the deployment default`);
+  }
+  return preference;
+}
+
+/**
+ * 写用户偏好。先建目录再整文件覆盖：这个文件只有一个键，没有需要保留的内容。
+ * @param file - 偏好文件路径。
+ * @param preference - 已校验的偏好。
+ */
+async function writePreference(file, preference) {
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, `${JSON.stringify(preference, null, 2)}\n`, 'utf8');
+}
+
+/** 回复一个 JSON 响应（小载荷，直接拼 Content-Length）。 */
+function sendJson(res, status, body) {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(payload),
+    'cache-control': 'no-store'
+  });
+  res.end(payload);
+}
+
+/** 读请求体并解析 JSON；超过上限或解析失败返回 undefined。 */
+async function readJsonBody(req, limitBytes = 4096) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limitBytes) return undefined;
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    return undefined;
+  }
 }
 
 function validateIds(questions) {
@@ -132,7 +258,10 @@ export function foldGrillMode(state, event) {
   return state;
 }
 
-/** 会话投影：从命令事件推导当前武装模式，供客户端零查询订阅显示。 */
+/**
+ * 会话投影：从命令事件推导当前武装模式，供客户端零查询订阅显示。
+ * 视图只携带会话状态；选项语言走设置页那条通道（见 preferenceFilePath），不混进这里。
+ */
 const grillModeProjectionDefinition = {
   key: 'grillMode',
   // 2：pending 布尔 → pendingCommandId（按命令配对），旧 checkpoint 失效后从日志重折，模式不丢
@@ -151,10 +280,14 @@ const grillModeProjectionDefinition = {
   }
 };
 
-function apply(ctx) {
+function apply(ctx, config) {
   const disposers = [];
   const armed = new Map(); // sessionId -> mode
   const agentSkills = new Map(); // sessionId -> dispose
+  // 部署默认值；用户在设置页存下的偏好压过它
+  const deploymentLanguage = config === undefined || config.optionsLanguage === undefined
+    ? 'auto'
+    : config.optionsLanguage;
 
   function modeSectionText(skillName) {
     return [
@@ -213,6 +346,45 @@ function apply(ctx) {
   // 1.5) 会话投影：先于 agent 回放注册，客户端订阅显示当前武装模式（随会话日志回放）
   const unregisterProjection = ctx.sessionProjections.register(grillModeProjectionDefinition);
   if (typeof unregisterProjection === 'function') disposers.push(unregisterProjection);
+
+  // 1.6) 选项语言偏好：浏览器半边的设置页（settings.section）通过这条路由读写。
+  // webServer 只在 Web 部署里存在（headless/TUI 没有），所以用 ctx.inject 做可选依赖，
+  // 而不是写进 inject 让整个插件等一个可能永远不出现的服务。
+  ctx.inject(['webServer'], (webCtx) => {
+    const handler = async (req, res) => {
+      const method = String(req.method || 'GET').toUpperCase();
+      const file = preferenceFilePath();
+      if (method === 'GET') {
+        const preference = await readPreference(file, (message, ...args) => webCtx.logger.warn(message, ...args));
+        sendJson(res, 200, {
+          optionsLanguage: preference === undefined ? deploymentLanguage : preference.optionsLanguage
+        });
+        return;
+      }
+      if (method !== 'PUT') {
+        sendJson(res, 405, { error: 'method not allowed' });
+        return;
+      }
+      const preference = normalizePreference(await readJsonBody(req));
+      if (preference === undefined) {
+        sendJson(res, 400, { error: `optionsLanguage must be one of ${OPTIONS_LANGUAGES.join(', ')}` });
+        return;
+      }
+      try {
+        await writePreference(file, preference);
+      } catch (error) {
+        webCtx.logger.warn('dsh-grill-deck: cannot write %s: %o', file, error);
+        sendJson(res, 500, { error: 'failed to write the preference' });
+        return;
+      }
+      sendJson(res, 200, preference);
+    };
+    webCtx.effect(() => webCtx.webServer.register({
+      kind: 'exact',
+      path: PREFERENCE_ROUTE,
+      handler
+    }), 'dsh-grill-deck: options-language preference route');
+  });
 
   // 2) 已存在的 agent 立即注册并回放武装状态；后续 agent 在 agent/created 里处理
   for (const agent of ctx.agents.list()) {

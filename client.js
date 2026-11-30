@@ -56,7 +56,24 @@ window.__ModuleLoader__.load({
       '.grillqa_qaList{margin-top:6px;display:flex;flex-direction:column;gap:6px;width:100%}',
       '.grillqa_qaItem{border:.5px solid var(--dsw-alias-border-l1);border-radius:8px;padding:6px 10px;background:var(--dsw-alias-bg-layer-1)}',
       '.grillqa_qaQ{color:var(--dsw-alias-label-primary);font-size:12px}',
-      '.grillqa_qaA{color:var(--dsw-alias-label-secondary);font-size:12px;margin-top:2px}'
+      '.grillqa_qaA{color:var(--dsw-alias-label-secondary);font-size:12px;margin-top:2px}',
+      // 设置页「Grill 问答卡」：一张卡片 + 三个单选 + 保存（沿用 DSH 设置页的卡片观感）
+      '.grillcfg_root{display:flex;flex-direction:column;gap:12px;width:100%;max-width:760px}',
+      '.grillcfg_card{border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-base);padding:14px 16px;display:flex;flex-direction:column;gap:12px}',
+      '.grillcfg_head{display:flex;align-items:center;gap:6px}',
+      '.grillcfg_title{font-size:14px;font-weight:600;line-height:22px;color:var(--dsw-alias-label-primary)}',
+      '.grillcfg_hint{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
+      '.grillcfg_options{display:flex;flex-direction:column;gap:8px}',
+      '.grillcfg_option{display:flex;align-items:center;gap:8px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);cursor:pointer}',
+      '.grillcfg_option input{accent-color:var(--dsw-alias-button-primary-fill);margin:0;width:14px;height:14px;cursor:pointer;flex:none}',
+      '.grillcfg_optionSub{color:var(--dsw-alias-label-caption);font-size:12px}',
+      '.grillcfg_footer{display:flex;align-items:center;gap:10px}',
+      '.grillcfg_save{height:28px;padding:0 14px;border:none;border-radius:14px;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-family:inherit;font-size:12px;line-height:18px;cursor:pointer;flex:none}',
+      '.grillcfg_save:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}',
+      '.grillcfg_save:disabled{opacity:.4;cursor:not-allowed}',
+      '.grillcfg_status{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
+      '.grillcfg_statusErr{color:var(--dsw-alias-state-error-primary)}',
+      '.grillcfg_where{font-size:12px;line-height:18px;color:var(--dsw-alias-label-caption)}'
     ].join('\n');
 
     const MODES = [
@@ -70,9 +87,69 @@ window.__ModuleLoader__.load({
         && String((document.documentElement && document.documentElement.lang) || '').toLowerCase().startsWith('zh');
     }
 
-    function modeText(mode, menu) {
+    /** 选项语言：用户偏好 zh/en 强制覆盖，auto（默认）跟随界面语言 */
+    function resolveOptionsLanguage(preference) {
+      if (preference === 'zh' || preference === 'en') return preference;
+      return isZh() ? 'zh' : 'en';
+    }
+
+    /**
+     * 选项语言偏好：host 侧一条路由读写（host 半边 index.js 的 PREFERENCE_ROUTE）。
+     * 输入框下拉与设置页在同一个 bundle 里，所以用模块级 store 做同步：设置页保存后
+     * 下拉立刻跟着变，不需要刷新页面。
+     */
+    const optionsLanguage = (() => {
+      let value = 'auto';
+      const listeners = new Set();
+      return {
+        get: () => value,
+        set(next) {
+          if (next !== 'auto' && next !== 'zh' && next !== 'en') return;
+          if (next === value) return;
+          value = next;
+          for (const listener of [...listeners]) listener();
+        },
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => { listeners.delete(listener); };
+        }
+      };
+    })();
+
+    /** 订阅偏好：两个消费者共用，保存后同时重渲染 */
+    function useOptionsLanguage() {
+      const [value, setValue] = useState(optionsLanguage.get());
+      useEffect(() => optionsLanguage.subscribe(() => { setValue(optionsLanguage.get()); }), []);
+      return value;
+    }
+
+    /** 读一次 host 侧的有效值（用户偏好 > 部署默认值）；路由缺席时保持 auto */
+    function loadOptionsLanguage() {
+      if (typeof fetch !== 'function') return;
+      fetch('/dsh-grill-deck/preferences', { headers: { accept: 'application/json' } })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((body) => {
+          if (body !== null && typeof body === 'object') optionsLanguage.set(body.optionsLanguage);
+        })
+        .catch(() => {});
+    }
+
+    /** 写偏好；host 回什么就是什么（它是唯一权威） */
+    async function saveOptionsLanguage(next) {
+      const response = await fetch('/dsh-grill-deck/preferences', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ optionsLanguage: next })
+      });
+      if (!response.ok) throw new Error(`preferences rejected with HTTP ${response.status}`);
+      const body = await response.json();
+      optionsLanguage.set(body.optionsLanguage);
+      return body.optionsLanguage;
+    }
+
+    function modeText(mode, menu, lang) {
       const entry = MODES.find((item) => item.id === mode) || MODES[0];
-      return isZh() ? (menu ? entry.menuZh : entry.shortZh) : (menu ? entry.menuEn : entry.shortEn);
+      return lang === 'zh' ? (menu ? entry.menuZh : entry.shortZh) : (menu ? entry.menuEn : entry.shortEn);
     }
 
     /** 输入框内部右侧的模式选择（状态来自会话投影，零查询、零命令行） */
@@ -88,6 +165,8 @@ window.__ModuleLoader__.load({
       const mode = typeof useProjection === 'function'
         ? useProjection('grillMode', (view) => (view === undefined ? null : view.mode ?? 'none'))
         : null;
+      // 选项语言来自设置页（部署默认值 + 用户偏好），与模式状态无关
+      const lang = resolveOptionsLanguage(useOptionsLanguage());
 
       const apply = useCallback(async (modeId) => {
         if (typeof runCommand !== 'function') return;
@@ -133,7 +212,7 @@ window.__ModuleLoader__.load({
           title: zh ? '切换 Grill 问答模式' : 'Switch Grill Q&A mode'
         },
           h('span', { className: 'grilla_triggerLabel' }, 'dsh-grill-deck'),
-          h('span', { className: 'grilla_triggerMode' }, '· ' + (mode === null ? '…' : modeText(mode === 'none' ? 'off' : mode, false))),
+          h('span', { className: 'grilla_triggerMode' }, '· ' + (mode === null ? '…' : modeText(mode === 'none' ? 'off' : mode, false, lang))),
           busy
             ? h('span', { className: 'grilla_spinner', 'aria-hidden': 'true' })
             : h('span', {
@@ -152,8 +231,86 @@ window.__ModuleLoader__.load({
               apply(item.id);
             }
           },
-            h('span', { className: 'grilla_itemText' }, modeText(item.id, true)),
+            h('span', { className: 'grilla_itemText' }, modeText(item.id, true, lang)),
             (mode === 'none' ? 'off' : mode) === item.id && h('span', { className: 'grilla_itemCheck', 'aria-hidden': 'true' }, '✓'))))
+      );
+    }
+
+    /**
+     * 设置 → Grill 问答卡：下拉选项的中英文。
+     *
+     * 这是 DSH 给第三方插件的正规入口（`settings.section` 插槽，与 dsh-pet 的
+     * 「桌宠配置」同一条路），不走 settings 命名空间 —— 那个白名单只对官方包开放。
+     */
+    function GrillSettingsSection() {
+      const zh = isZh();
+      const saved = useOptionsLanguage();
+      const [draft, setDraft] = useState(saved);
+      const [busy, setBusy] = useState(false);
+      const [status, setStatus] = useState(null);
+
+      useEffect(() => { setDraft(saved); }, [saved]);
+
+      const save = useCallback(async () => {
+        if (busy || draft === saved) return;
+        setBusy(true);
+        setStatus(null);
+        try {
+          await saveOptionsLanguage(draft);
+          setStatus({ ok: true, text: zh ? '已保存' : 'Saved' });
+        } catch {
+          setStatus({
+            ok: false,
+            text: zh ? '保存失败：偏好文件没写进去' : 'Save failed: the preference file could not be written'
+          });
+        } finally {
+          setBusy(false);
+        }
+      }, [busy, draft, saved, zh]);
+
+      const choose = (value) => {
+        setDraft(value);
+        setStatus(null);
+      };
+      const options = [
+        { id: 'auto', label: zh ? '跟随界面语言' : 'Follow the interface language' },
+        { id: 'zh', label: '中文' },
+        { id: 'en', label: 'English' }
+      ];
+
+      return h('div', { className: 'grillcfg_root' },
+        h('div', { className: 'grillcfg_card' },
+          h('div', { className: 'grillcfg_head' },
+            h('span', { className: 'grillcfg_title' }, zh ? 'Grill 问答卡' : 'Grill Q&A card')),
+          h('div', { className: 'grillcfg_hint' }, zh
+            ? '选项语言：决定输入框右侧「dsh-grill-deck」下拉菜单里的选项用中文还是英文。'
+            : 'Option language: whether the dsh-grill-deck dropdown in the composer lists its options in Chinese or English.'),
+          h('div', { className: 'grillcfg_options' }, options.map((option) => h('label', {
+            key: option.id,
+            className: 'grillcfg_option'
+          },
+            h('input', {
+              type: 'radio',
+              name: 'grill-deck-options-language',
+              value: option.id,
+              checked: draft === option.id,
+              disabled: busy,
+              onChange: () => choose(option.id)
+            }),
+            h('span', null, option.label)))),
+          h('div', { className: 'grillcfg_footer' },
+            h('button', {
+              type: 'button',
+              className: 'grillcfg_save',
+              disabled: busy || draft === saved,
+              onClick: save
+            }, busy ? (zh ? '保存中…' : 'Saving…') : (zh ? '保存' : 'Save')),
+            status !== null && h('span', {
+              className: 'grillcfg_status' + (status.ok ? '' : ' grillcfg_statusErr')
+            }, status.text))),
+        h('div', { className: 'grillcfg_where' }, zh
+          ? '保存后立刻生效，不用刷新页面。选择存在 $DSH_HOME/dsh-grill-deck/config.json；没存过时用部署默认值（profile 的 cordis.patch.yml 里 dsh-grill-deck 的 config.optionsLanguage）。'
+          : 'Takes effect immediately, no page refresh. The choice is stored in $DSH_HOME/dsh-grill-deck/config.json; until you save, the deployment default in cordis.patch.yml applies.')
       );
     }
 
@@ -352,6 +509,18 @@ window.__ModuleLoader__.load({
             runCommand: (line, signal) => ctx.remote.commands.execute(sessionId, line, [], signal)
           })
         }, GrillModeSelect));
+
+        // 选项语言：先读一次 host 侧有效值（设置页与下拉共用），再挂设置页
+        loadOptionsLanguage();
+
+        // 设置页「Grill 问答卡」：左侧导航多一项，里面只有选项语言这一个设置。
+        // 用 settings.section 插槽（dsh-pet 的「桌宠配置」同一条路），不走 settings 命名空间。
+        ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section',
+          id: 'grill-deck',
+          order: 31,
+          label: () => (isZh() ? 'Grill 问答卡' : 'Grill Q&A Card')
+        }, GrillSettingsSection));
 
         // grill_round 工具调用行
         ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({

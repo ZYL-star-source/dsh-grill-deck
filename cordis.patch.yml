@@ -1,3 +1,7 @@
 - insert:
     - id: dsh-grill-deck
       name: 'dsh-grill-deck'
+      # 下拉选项语言的**部署默认值**：auto（跟随界面语言）| zh | en。
+      # 用户偏好（设置 → Grill 问答卡）压过它；改这里是在给人没存过偏好的部署定默认。
+      config:
+        optionsLanguage: auto
