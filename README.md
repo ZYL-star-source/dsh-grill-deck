@@ -13,14 +13,15 @@
 <p align="center"><strong>A relentless interview mode for DeepSeek Harness.</strong></p>
 <p align="center">One switch in the composer. Every round arrives as an answer card you complete by clicking.</p>
 
-## Why dsh-grill-deck
+## Why this exists
 
-A plan reviewed by a single "sounds good to me" is not a reviewed plan. Grilling works — asking one frontier question at a time, with real options and real trade-offs — but typing out every answer is slow enough that people stop doing it.
+Anyone who has used `grill-me` knows the annoyance: the interview is useful, but every answer has to be typed out one by one.
 
-- **One switch, per session.** The `dsh-grill-deck` dropdown sits in the composer; the mode applies to that conversation only. Other sessions are untouched.
-- **Answer by clicking.** Each round the model calls `grill_round` with the whole frontier: 2–5 options per question, the recommended one first, an optional free-text note. No typing required.
-- **A design tree, not a questionnaire.** The mode instructs the model to ask only what is now decidable, then advance — instead of dumping twenty questions at once.
-- **Survives a restart.** The mode lives in a session projection folded from the log, so after a restart or resume the UI and the model agree on what is armed.
+dsh-grill-deck is built on the `grilling`, `grill-me` and `grill-with-docs` skills. It keeps the same interview flow and moves the answering onto a card:
+
+- The model puts the questions you can decide now into one round, 2–5 options each, recommended first
+- Answers are clicks; add a note only when you want to, skip otherwise
+- Only what is decidable now is asked; the next round comes after this one is settled
 
 ## Install
 
@@ -43,26 +44,14 @@ The mode is per session: arming it in one conversation leaves every other conver
 
 ## How it works
 
-The mode instruction is not a stored flag — it is a prompt section resolved on every request:
+The mode instruction is not a stored flag; it is produced on every request assembly. When the mode is off, that text is empty, so an unused mode costs no tokens.
 
-- The host keeps an in-memory `armed` map per session. `systemPrompt.section('dsh-grill-deck:mode')` takes a `text` function that returns an empty string when the session is not armed, so an unused mode costs **zero tokens**.
-- `/dsh-grill-deck` appends two log-only events, `command/run` and `command/done`.
-- The `grillMode` session projection folds those two events and pushes `{ mode }` to the client. The dropdown is driven entirely by that projection — no extra queries.
-- On restart the plugin replays the armed mode from the projection, so the UI and the model cannot disagree.
+Arming and disarming are both recorded in the session log, and the state shown in the interface is derived from it. After a restart or a resume, what the UI shows and what the model does still agree.
 
 ## Known limits
 
-- The three strings in `MODE_SWITCH_TEXTS` are a **persistence contract**: `command/done.text` is replayed and parsed. Changing the wording requires bumping `stateVersion`, and must not be localized.
 - A forked session inherits its parent's mode.
 - The instruction is soft: it changes what the model is told to do, it does not restrict any tool.
-
-## Develop
-
-```sh
-node --test --experimental-test-isolation=none
-```
-
-The fold logic (`foldGrillMode`, `parseModeText`) is exported as pure functions; `test/fold.test.js` covers pairing, out-of-order settlement, unknown wording, a crashed pending command, and full-log replay.
 
 ## License
 
