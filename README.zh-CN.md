@@ -13,11 +13,13 @@
 <p align="center"><strong>给 DeepSeek Harness 的追问访谈模式。</strong></p>
 <p align="center">输入框里点一下，每轮问题以弹卡呈现，点选项就能答。</p>
 
-## 为什么做这个
+<p align="center">
+  <a href="https://raw.githubusercontent.com/ZYL-star-source/dsh-grill-deck/main/docs/screenshots/answer-card.png"><img src="https://raw.githubusercontent.com/ZYL-star-source/dsh-grill-deck/main/docs/screenshots/answer-card.png" alt="一轮问题以弹卡呈现：题干、两个带权衡说明的选项、推荐标记、补充说明输入框，底部是跳过与提交" width="880" /></a>
+</p>
 
-用过 grill-me 的人都有一个抱怨：追问有用，但答案得一条一条打出来，很麻烦。
+## 背景
 
-这个插件基于 grilling、grill-me、grill-with-docs 这几个技能开发，把同一套追问流程搬到弹卡上：
+这个插件基于 grilling、grill-me、grill-with-docs 这几个技能开发，把同一套追问流程搬到 DSH 原生的选项卡上。用 grilling 的时候，答案得一个字一个字敲出来；换成弹卡之后，点一下选项就行。
 
 - 模型每轮把当前能定的问题一次性抛出来，每题 2–5 个选项，推荐项排第一
 - 答案改成点选，需要补充时再写一段；不想补就跳过
@@ -33,6 +35,10 @@ dsh plugin --profile web add dsh-grill-deck
 
 ## 用法
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ZYL-star-source/dsh-grill-deck/main/docs/screenshots/composer-menu.png" alt="输入框右侧的 dsh-grill-deck 下拉：关、追问、追问并生成文档" width="880" />
+</p>
+
 | 命令 | 效果 |
 |---|---|
 | `/dsh-grill-deck grill-me` | 开启追问模式 |
@@ -44,6 +50,10 @@ dsh plugin --profile web add dsh-grill-deck
 
 ## 配置
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ZYL-star-source/dsh-grill-deck/main/docs/screenshots/settings-language.png" alt="设置页的 Grill 问答卡：选项语言可选跟随界面语言、中文或 English" width="720" />
+</p>
+
 下拉菜单的选项语言分两层：
 
 | 层 | 在哪改 | 作用范围 |
@@ -51,9 +61,9 @@ dsh plugin --profile web add dsh-grill-deck
 | 用户偏好 | **设置 → Grill 问答卡**（存到 `$DSH_HOME/dsh-grill-deck/config.json`） | 本机，保存即生效 |
 | 部署默认值 | 插件的 `optionsLanguage` Cordis 配置 | 整个部署 / profile |
 
-用户偏好压过部署默认值。打开 设置 → Grill 问答卡，选「跟随界面语言 / 中文 / English」，点保存 —— 输入框那个下拉立刻跟着变，不用刷新页面。
+用户偏好压过部署默认值。打开 设置 → Grill 问答卡，选「跟随界面语言 / 中文 / English」，点保存——输入框那个下拉立刻跟着变，不用刷新页面。
 
-部署默认值写在 DSH 的补丁层文件里 —— `$DSH_HOME/cordis.patch.yml`（所有 profile 生效）或某个 profile 自己的 `cordis.patch.yml`：
+部署默认值写在 DSH 的补丁层文件里——`$DSH_HOME/cordis.patch.yml`（所有 profile 生效）或某个 profile 自己的 `cordis.patch.yml`：
 
 ```yaml
 - id: dsh-grill-deck

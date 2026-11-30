@@ -13,11 +13,13 @@
 <p align="center"><strong>A relentless interview mode for DeepSeek Harness.</strong></p>
 <p align="center">One switch in the composer. Every round arrives as an answer card you complete by clicking.</p>
 
-## Why this exists
+<p align="center">
+  <a href="https://raw.githubusercontent.com/ZYL-star-source/dsh-grill-deck/main/docs/screenshots/answer-card.png"><img src="https://raw.githubusercontent.com/ZYL-star-source/dsh-grill-deck/main/docs/screenshots/answer-card.png" alt="One round as an answer card: the question, two options with their trade-offs, the recommended marker, a note field, and skip / submit actions" width="880" /></a>
+</p>
 
-Anyone who has used `grill-me` knows the annoyance: the interview is useful, but every answer has to be typed out one by one.
+## Background
 
-dsh-grill-deck is built on the `grilling`, `grill-me` and `grill-with-docs` skills. It keeps the same interview flow and moves the answering onto a card:
+This plugin is built on the `grilling`, `grill-me` and `grill-with-docs` skills, moving the same interview flow onto DSH's native option cards. With grilling, every answer has to be typed out; on a card, you click it.
 
 - The model puts the questions you can decide now into one round, 2–5 options each, recommended first
 - Answers are clicks; add a note only when you want to, skip otherwise
@@ -33,6 +35,10 @@ Restart DeepSeek Harness after installing.
 
 ## Usage
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ZYL-star-source/dsh-grill-deck/main/docs/screenshots/composer-menu.png" alt="The dsh-grill-deck dropdown at the right of the composer: Off, Interview, Interview + Docs" width="880" />
+</p>
+
 | Command | Effect |
 |---|---|
 | `/dsh-grill-deck grill-me` | Arm the interview mode |
@@ -43,6 +49,10 @@ Restart DeepSeek Harness after installing.
 The mode is per session: arming it in one conversation leaves every other conversation alone.
 
 ## Configuration
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ZYL-star-source/dsh-grill-deck/main/docs/screenshots/settings-language.png" alt="The Grill Q&A Card settings page: Options language can follow the interface language, or be 中文 or English" width="720" />
+</p>
 
 The language of the mode dropdown's options is a two-layer setting:
 
