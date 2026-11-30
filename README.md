@@ -1,59 +1,68 @@
-# dsh-grill-deck
+<h1 align="center">dsh-grill-deck</h1>
 
-> 给 DeepSeek Harness 加一个「追问访谈」模式：输入框右侧点一下，会话里的人设立刻变成不留情面的访谈者，每轮问题以弹卡呈现，点选项就能答，不用逐字打字。
->
-> A Grill Q&A mode for DeepSeek Harness: one switch in the composer turns the session into a relentless interviewer. Every round arrives as an answer card — click an option, add a note if you want, no typing.
+<p align="center"><strong>English</strong> · <a href="https://github.com/ZYL-star-source/dsh-grill-deck/blob/main/README.zh-CN.md">简体中文</a></p>
 
----
+<p align="center">
+  <a href="https://www.npmjs.com/package/dsh-grill-deck"><img alt="npm version" src="https://img.shields.io/npm/v/dsh-grill-deck?label=npm" /></a>
+  <a href="https://www.npmjs.com/package/dsh-grill-deck"><img alt="npm downloads" src="https://img.shields.io/npm/dt/dsh-grill-deck?label=downloads%20total" /></a>
+  <a href="https://github.com/ZYL-star-source/dsh-grill-deck/releases/latest"><img alt="GitHub release" src="https://img.shields.io/github/v/release/ZYL-star-source/dsh-grill-deck" /></a>
+  <a href="https://github.com/ZYL-star-source/dsh-grill-deck"><img alt="GitHub stars" src="https://img.shields.io/github/stars/ZYL-star-source/dsh-grill-deck" /></a>
+  <a href="https://github.com/ZYL-star-source/dsh-grill-deck/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg" /></a>
+</p>
 
-## 它做什么
+<p align="center"><strong>A relentless interview mode for DeepSeek Harness.</strong></p>
+<p align="center">One switch in the composer. Every round arrives as an answer card you complete by clicking.</p>
 
-- **一键切换模式**：输入框右侧的 `dsh-grill-deck · 关/追问` 下拉，或直接敲斜杠命令。
-- **弹卡答题**：模型每轮用 `grill_round` 把当前「前沿问题」一次性抛给你，每题 2–5 个带权衡说明的选项，推荐项排第一，可多选，也可补充自由文本。
-- **设计树推进**：模式指令要求模型按「决策树 + 前沿」组织提问，答完一轮才推进下一轮，不会一次糊你二十个问题。
-- **重启不丢**：模式状态由会话日志折叠出的投影（`grillMode`）表示，重启或恢复会话后自动回放，UI 和模型行为两边一致。
+## Why dsh-grill-deck
 
-## 安装
+A plan reviewed by a single "sounds good to me" is not a reviewed plan. Grilling works — asking one frontier question at a time, with real options and real trade-offs — but typing out every answer is slow enough that people stop doing it.
+
+- **One switch, per session.** The `dsh-grill-deck` dropdown sits in the composer; the mode applies to that conversation only. Other sessions are untouched.
+- **Answer by clicking.** Each round the model calls `grill_round` with the whole frontier: 2–5 options per question, the recommended one first, an optional free-text note. No typing required.
+- **A design tree, not a questionnaire.** The mode instructs the model to ask only what is now decidable, then advance — instead of dumping twenty questions at once.
+- **Survives a restart.** The mode lives in a session projection folded from the log, so after a restart or resume the UI and the model agree on what is armed.
+
+## Install
 
 ```sh
 dsh plugin --profile web add dsh-grill-deck
 ```
 
-装完重启 DSH。
+Restart DeepSeek Harness after installing.
 
-## 用法
+## Usage
 
-| 命令 | 效果 |
+| Command | Effect |
 |---|---|
-| `/dsh-grill-deck grill-me` | 开启追问模式 |
-| `/dsh-grill-deck grill-with-docs` | 追问，并顺手维护 GLOSSARY.md / ADR |
-| `/dsh-grill-deck off` | 关闭 |
-| `/dsh-grill-deck` | 查询当前状态（不改变模式） |
+| `/dsh-grill-deck grill-me` | Arm the interview mode |
+| `/dsh-grill-deck grill-with-docs` | Interview, and maintain `GLOSSARY.md` / ADRs as you go |
+| `/dsh-grill-deck off` | Disarm |
+| `/dsh-grill-deck` | Report the current mode (no change) |
 
-模式按会话生效：A 会话开着追问，B 会话不受影响。
+The mode is per session: arming it in one conversation leaves every other conversation alone.
 
-## 它怎么工作
+## How it works
 
-模式指令不是一个开关位，而是每次组装请求时实时决定的一段系统提示词：
+The mode instruction is not a stored flag — it is a prompt section resolved on every request:
 
-- 宿主侧维护每会话的 `armed` 表；`systemPrompt.section('dsh-grill-deck:mode')` 的 `text` 是一个函数，未武装时返回空串，**不产生任何 token**。
-- `/dsh-grill-deck` 命令会写两条仅日志事件 `command/run` 与 `command/done`。
-- 会话投影单元 `grillMode` 折叠这两个事件，把 `{ mode }` 推给客户端；下拉框的状态完全来自它，不做额外查询。
-- 重启时插件从投影回放武装状态，因此 UI 显示和模型行为不会各说各话。
+- The host keeps an in-memory `armed` map per session. `systemPrompt.section('dsh-grill-deck:mode')` takes a `text` function that returns an empty string when the session is not armed, so an unused mode costs **zero tokens**.
+- `/dsh-grill-deck` appends two log-only events, `command/run` and `command/done`.
+- The `grillMode` session projection folds those two events and pushes `{ mode }` to the client. The dropdown is driven entirely by that projection — no extra queries.
+- On restart the plugin replays the armed mode from the projection, so the UI and the model cannot disagree.
 
-## 已知边界
+## Known limits
 
-- `MODE_SWITCH_TEXTS` 的三句返回文案是**投影的持久化契约**：`command/done.text` 会被回放解析。改文案必须同步升 `stateVersion`，并且不要本地化。
-- fork 出来的会话会继承父会话的模式。
-- 指令是软约束：它改变模型被告知的工作方式，不限制任何工具。
+- The three strings in `MODE_SWITCH_TEXTS` are a **persistence contract**: `command/done.text` is replayed and parsed. Changing the wording requires bumping `stateVersion`, and must not be localized.
+- A forked session inherits its parent's mode.
+- The instruction is soft: it changes what the model is told to do, it does not restrict any tool.
 
-## 开发
+## Develop
 
 ```sh
 node --test --experimental-test-isolation=none
 ```
 
-折叠逻辑（`foldGrillMode` / `parseModeText`）是导出的纯函数，`test/fold.test.js` 表驱动覆盖了配对、乱序、未知文案、崩溃残留和整段日志回放。
+The fold logic (`foldGrillMode`, `parseModeText`) is exported as pure functions; `test/fold.test.js` covers pairing, out-of-order settlement, unknown wording, a crashed pending command, and full-log replay.
 
 ## License
 
