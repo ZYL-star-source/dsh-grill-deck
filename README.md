@@ -54,7 +54,7 @@ The mode is per session: arming it in one conversation leaves every other conver
   <img src="https://raw.githubusercontent.com/ZYL-star-source/dsh-grill-deck/main/docs/screenshots/settings-language.png" alt="The Grill Q&A Card settings page: Options language can follow the interface language, or be 中文 or English" width="720" />
 </p>
 
-The language of the mode dropdown's options is a two-layer setting:
+The language this plugin's interface uses is a two-layer setting:
 
 | Layer | Where | Applies |
 |---|---|---|
@@ -80,7 +80,7 @@ DSH hot-reloads that patch layer; a saved user preference still wins over it.
 | `zh` | 关 / 追问 / 追问并生成文档 |
 | `en` | Off / Interview / Interview + Docs |
 
-The setting covers the dropdown option labels and the current-mode word on the trigger. The trigger tooltip, the tool-call row, the answer card, the command's reply text and the mode instruction injected into the session keep their own wording.
+The setting covers every string this plugin renders: the settings page (title and hint), the mode word and tooltip on the trigger, the dropdown options, and the tool-call row. The answer card is DSH's own (its skip / submit buttons come from the host), and the command's reply text and the injected mode instruction keep their fixed wording.
 
 ## How it works
 

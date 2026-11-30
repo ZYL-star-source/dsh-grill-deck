@@ -54,7 +54,7 @@ dsh plugin --profile web add dsh-grill-deck
   <img src="https://raw.githubusercontent.com/ZYL-star-source/dsh-grill-deck/main/docs/screenshots/settings-language.png" alt="设置页的 Grill 问答卡：选项语言可选跟随界面语言、中文或 English" width="720" />
 </p>
 
-下拉菜单的选项语言分两层：
+插件界面的语言分两层：
 
 | 层 | 在哪改 | 作用范围 |
 |---|---|---|
@@ -80,7 +80,7 @@ DSH 会热加载这一层补丁；即便如此，设置页里存过的用户偏�
 | `zh` | 关 / 追问 / 追问并生成文档 |
 | `en` | Off / Interview / Interview + Docs |
 
-这一项只管下拉选项文案和触发器上显示当前模式的那个词。触发器的 tooltip、工具调用行、问题卡、命令返回文案，以及注入会话的模式指令，都保持各自的固定措辞。
+这一项覆盖插件自己的全部界面文案：设置页（含标题与说明）、触发器上的模式词与 tooltip、下拉选项、工具调用行。问题卡是 DSH 原生的（跳过 / 提交这些按钮由宿主渲染），命令返回文案和注入会话的模式指令也保持各自的固定措辞。
 
 ## 它怎么工作
 

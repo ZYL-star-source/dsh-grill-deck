@@ -123,8 +123,12 @@ window.__ModuleLoader__.load({
       return value;
     }
 
-    /** 读一次 host 侧的有效值（用户偏好 > 部署默认值）；路由缺席时保持 auto */
-    function loadOptionsLanguage() {
+    /** 插件自己这一侧的 UI 语言：选项语言设置优先，auto 跟随界面语言 */
+    function useGrillLang() {
+      return resolveOptionsLanguage(useOptionsLanguage());
+    }
+
+    /** 读一次 host 侧的有效值（用户偏好 > 部署默认值）；路由缺席时保持 auto */    function loadOptionsLanguage() {
       if (typeof fetch !== 'function') return;
       fetch('/dsh-grill-deck/preferences', { headers: { accept: 'application/json' } })
         .then((response) => (response.ok ? response.json() : null))
@@ -200,7 +204,7 @@ window.__ModuleLoader__.load({
         };
       }, [open]);
 
-      const zh = isZh();
+      const zh = lang === 'zh';
       const active = mode !== null && mode !== 'none';
       return h('div', { className: 'grilla_root', ref: wrapRef },
         h('button', {
@@ -243,8 +247,8 @@ window.__ModuleLoader__.load({
      * 「桌宠配置」同一条路），不走 settings 命名空间 —— 那个白名单只对官方包开放。
      */
     function GrillSettingsSection() {
-      const zh = isZh();
       const saved = useOptionsLanguage();
+      const zh = resolveOptionsLanguage(saved) === 'zh';
       const [draft, setDraft] = useState(saved);
       const [busy, setBusy] = useState(false);
       const [status, setStatus] = useState(null);
@@ -283,8 +287,8 @@ window.__ModuleLoader__.load({
           h('div', { className: 'grillcfg_head' },
             h('span', { className: 'grillcfg_title' }, zh ? 'Grill 问答卡' : 'Grill Q&A card')),
           h('div', { className: 'grillcfg_hint' }, zh
-            ? '选项语言：决定输入框右侧「dsh-grill-deck」下拉菜单里的选项用中文还是英文。'
-            : 'Option language: whether the dsh-grill-deck dropdown in the composer lists its options in Chinese or English.'),
+            ? '选项语言：这个插件自己的界面用中文还是英文——包括这里的标题和说明、输入框右侧的下拉，以及工具调用行。'
+            : 'Option language: whether this plugin’s own interface is Chinese or English — this page, the composer dropdown, and the tool-call row.'),
           h('div', { className: 'grillcfg_options' }, options.map((option) => h('label', {
             key: option.id,
             className: 'grillcfg_option'
@@ -385,7 +389,7 @@ window.__ModuleLoader__.load({
     /** grill_round 工具调用行：状态、重开问题卡、问答摘要 */
     function GrillRoundRow(props) {
       const { block, callId, revealPanel } = props;
-      const zh = isZh();
+      const zh = useGrillLang() === 'zh';
       let state = 'running';
       let errorCode;
       let answers = null;
@@ -515,12 +519,32 @@ window.__ModuleLoader__.load({
 
         // 设置页「Grill 问答卡」：左侧导航多一项，里面只有选项语言这一个设置。
         // 用 settings.section 插槽（dsh-pet 的「桌宠配置」同一条路），不走 settings 命名空间。
-        ctx.slots.inject('settings.section', () => ctx.slots.register({
-          name: 'settings.section',
-          id: 'grill-deck',
-          order: 31,
-          label: () => (isZh() ? 'Grill 问答卡' : 'Grill Q&A Card')
-        }, GrillSettingsSection));
+        //
+        // 导航项的 label 在注册时就定下来了，不会跟着我们的偏好重算；所以语言真的翻转时
+        // 重新注册一次，让左侧菜单和页面里的文案始终是同一种语言。
+        ctx.slots.inject('settings.section', () => {
+          let dispose = null;
+          let registeredLang = null;
+          const register = () => {
+            const lang = resolveOptionsLanguage(optionsLanguage.get());
+            if (lang === registeredLang && dispose !== null) return;
+            registeredLang = lang;
+            if (dispose !== null) dispose();
+            const stop = ctx.slots.register({
+              name: 'settings.section',
+              id: 'grill-deck',
+              order: 31,
+              label: lang === 'zh' ? 'Grill 问答卡' : 'Grill Q&A Card'
+            }, GrillSettingsSection);
+            dispose = typeof stop === 'function' ? stop : null;
+          };
+          register();
+          const off = optionsLanguage.subscribe(register);
+          return () => {
+            off();
+            if (dispose !== null) dispose();
+          };
+        });
 
         // grill_round 工具调用行
         ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
