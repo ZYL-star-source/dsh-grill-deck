@@ -39,9 +39,7 @@ The mode is per session: with one conversation in interview mode, another conver
   <img src="https://raw.githubusercontent.com/ZYL-star-source/dsh-grill-deck/main/docs/screenshots/settings-language.png" alt="The Grill Q&A Card settings page: Options language can follow the interface language, or be 中文 or English" width="720" />
 </p>
 
-The plugin's interface language is set in two layers.
-
-DSH hot-reloads that patch layer. A preference saved in the settings page still wins.
+The plugin's interface language comes from two places: a user preference in the settings page, and a deployment default in a patch layer. The user preference wins; DSH hot-reloads the patch layer, but a saved preference still overrides it.
 
 | Value | Dropdown options |
 |---|---|
