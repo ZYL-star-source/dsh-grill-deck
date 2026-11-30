@@ -2,7 +2,7 @@ window.__ModuleLoader__.load({
   id: 'dsh-grill-deck',
   factory(require) {
     const React = require('react');
-    const { useState, useEffect, useRef, useCallback } = React;
+    const { useState, useEffect, useReducer, useRef, useCallback } = React;
     const h = React.createElement;
 
     /** 菜单行图标：自绘 SVG（火苗 + 对话气泡 + 选项圆点），与插件 icon.svg 同款 */
@@ -87,10 +87,36 @@ window.__ModuleLoader__.load({
         && String((document.documentElement && document.documentElement.lang) || '').toLowerCase().startsWith('zh');
     }
 
+    /**
+     * 界面语言（auto 的回退）。locale 运行时会把生效语言同步到 <html lang>，但 React 不会
+     * 因为这个属性变了自己重绘，所以这里盯住它，变化时通知订阅者 —— 用户在
+     * 「设置 → 通用设置 → 语言」里切换后，插件文案才会跟着变。
+     */
+    const interfaceLanguage = (() => {
+      let value = isZh();
+      const listeners = new Set();
+      const sync = () => {
+        const next = isZh();
+        if (next === value) return;
+        value = next;
+        for (const listener of [...listeners]) listener();
+      };
+      if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document.documentElement) {
+        new MutationObserver(sync).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
+      }
+      return {
+        get: () => value,
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => { listeners.delete(listener); };
+        }
+      };
+    })();
+
     /** 选项语言：用户偏好 zh/en 强制覆盖，auto（默认）跟随界面语言 */
     function resolveOptionsLanguage(preference) {
       if (preference === 'zh' || preference === 'en') return preference;
-      return isZh() ? 'zh' : 'en';
+      return interfaceLanguage.get() ? 'zh' : 'en';
     }
 
     /**
@@ -123,12 +149,22 @@ window.__ModuleLoader__.load({
       return value;
     }
 
-    /** 插件自己这一侧的 UI 语言：选项语言设置优先，auto 跟随界面语言 */
+    /** 插件自己这一侧的 UI 语言：选项语言设置优先，auto 跟随界面语言（两者都可变） */
     function useGrillLang() {
-      return resolveOptionsLanguage(useOptionsLanguage());
+      const [, rerender] = useReducer((n) => n + 1, 0);
+      useEffect(() => {
+        const offPreference = optionsLanguage.subscribe(rerender);
+        const offInterface = interfaceLanguage.subscribe(rerender);
+        return () => {
+          offPreference();
+          offInterface();
+        };
+      }, []);
+      return resolveOptionsLanguage(optionsLanguage.get());
     }
 
-    /** 读一次 host 侧的有效值（用户偏好 > 部署默认值）；路由缺席时保持 auto */    function loadOptionsLanguage() {
+    /** 读一次 host 侧的有效值（用户偏好 > 部署默认值）；路由缺席时保持 auto */
+    function loadOptionsLanguage() {
       if (typeof fetch !== 'function') return;
       fetch('/dsh-grill-deck/preferences', { headers: { accept: 'application/json' } })
         .then((response) => (response.ok ? response.json() : null))
@@ -170,7 +206,7 @@ window.__ModuleLoader__.load({
         ? useProjection('grillMode', (view) => (view === undefined ? null : view.mode ?? 'none'))
         : null;
       // 选项语言来自设置页（部署默认值 + 用户偏好），与模式状态无关
-      const lang = resolveOptionsLanguage(useOptionsLanguage());
+      const lang = useGrillLang();
 
       const apply = useCallback(async (modeId) => {
         if (typeof runCommand !== 'function') return;
@@ -248,7 +284,7 @@ window.__ModuleLoader__.load({
      */
     function GrillSettingsSection() {
       const saved = useOptionsLanguage();
-      const zh = resolveOptionsLanguage(saved) === 'zh';
+      const zh = useGrillLang() === 'zh';
       const [draft, setDraft] = useState(saved);
       const [busy, setBusy] = useState(false);
       const [status, setStatus] = useState(null);
@@ -539,9 +575,11 @@ window.__ModuleLoader__.load({
             dispose = typeof stop === 'function' ? stop : null;
           };
           register();
-          const off = optionsLanguage.subscribe(register);
+          const offPreference = optionsLanguage.subscribe(register);
+          const offInterface = interfaceLanguage.subscribe(register);
           return () => {
-            off();
+            offPreference();
+            offInterface();
             if (dispose !== null) dispose();
           };
         });
