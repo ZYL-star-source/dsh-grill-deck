@@ -69,7 +69,8 @@ function fakeContext() {
     register: (route) => {
       captured.route = route;
       return stop();
-    }
+    },
+    getOrigin: () => 'http://127.0.0.1:3000'
   };
   const ctx = {
     logger: { warn: (...args) => captured.warnings.push(args), error() {} },
@@ -113,11 +114,19 @@ function fakeContext() {
   return { captured, ctx };
 }
 
-/** 驱动一条路由：造 req/res，返回 status 与解析后的 JSON。 */
-async function callRoute(route, method, body) {
+/**
+ * 驱动一条路由：造 req/res，返回 status 与解析后的 JSON。
+ * 默认带同源 Host；有 body 时带 JSON 类型，`headers` 可逐项覆盖。
+ */
+async function callRoute(route, method, body, headers = {}) {
   const chunks = body === undefined ? [] : [Buffer.from(JSON.stringify(body), 'utf8')];
   const req = {
     method,
+    headers: {
+      host: '127.0.0.1:3000',
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...headers
+    },
     async *[Symbol.asyncIterator]() {
       for (const chunk of chunks) yield chunk;
     }
@@ -218,6 +227,76 @@ test('a corrupt preference file falls back to the deployment default', async () 
     const dispose = apply(ctx, { optionsLanguage: 'en' });
     assert.deepEqual(await callRoute(captured.route, 'GET'), { status: 200, json: { optionsLanguage: 'en' } });
     assert.ok(captured.warnings.length > 0, 'a broken file must be reported, not silently ignored');
+    dispose();
+  });
+});
+
+test('a cross-site caller can neither read nor write the preference', async () => {
+  await withHome(async () => {
+    const { captured, ctx } = fakeContext();
+    const dispose = apply(ctx, { optionsLanguage: 'zh' });
+    const crossSite = { origin: 'https://evil.example' };
+    assert.equal((await callRoute(captured.route, 'GET', undefined, crossSite)).status, 403);
+    assert.equal((await callRoute(captured.route, 'PUT', { optionsLanguage: 'en' }, crossSite)).status, 403);
+    assert.deepEqual(
+      await callRoute(captured.route, 'GET'),
+      { status: 200, json: { optionsLanguage: 'zh' } },
+      'the refused write must not have landed'
+    );
+    dispose();
+  });
+});
+
+test('Sec-Fetch-Site: cross-site is refused even when Origin is absent', async () => {
+  await withHome(async () => {
+    const { captured, ctx } = fakeContext();
+    const dispose = apply(ctx, { optionsLanguage: 'zh' });
+    const got = await callRoute(captured.route, 'GET', undefined, { 'sec-fetch-site': 'cross-site' });
+    assert.equal(got.status, 403);
+    dispose();
+  });
+});
+
+test('a null or unparsable origin is refused', async () => {
+  await withHome(async () => {
+    const { captured, ctx } = fakeContext();
+    const dispose = apply(ctx, { optionsLanguage: 'zh' });
+    assert.equal((await callRoute(captured.route, 'GET', undefined, { origin: 'null' })).status, 403);
+    assert.equal((await callRoute(captured.route, 'GET', undefined, { origin: 'not a url' })).status, 403);
+    dispose();
+  });
+});
+
+test('same-origin, proxied and non-browser callers still pass', async () => {
+  await withHome(async () => {
+    const { captured, ctx } = fakeContext();
+    const dispose = apply(ctx, { optionsLanguage: 'zh' });
+    const accepted = [
+      {},                                                                    // curl / 测试：不带 Origin
+      { origin: 'http://127.0.0.1:3000' },                                   // 同源
+      { origin: 'http://127.0.0.1:3000', host: 'proxy.internal:8080' },      // 反代改写 Host，靠 getOrigin 兜底
+      { origin: 'http://127.0.0.1:3000', 'sec-fetch-site': 'same-origin' }
+    ];
+    for (const headers of accepted) {
+      const got = await callRoute(captured.route, 'GET', undefined, headers);
+      assert.equal(got.status, 200, `rejected ${JSON.stringify(headers)}`);
+    }
+    dispose();
+  });
+});
+
+test('a write must carry application/json, so a cross-site simple request cannot land', async () => {
+  await withHome(async () => {
+    const { captured, ctx } = fakeContext();
+    const dispose = apply(ctx, { optionsLanguage: 'zh' });
+    const plain = await callRoute(
+      captured.route,
+      'PUT',
+      { optionsLanguage: 'en' },
+      { 'content-type': 'text/plain' }
+    );
+    assert.equal(plain.status, 415);
+    assert.deepEqual(await callRoute(captured.route, 'GET'), { status: 200, json: { optionsLanguage: 'zh' } });
     dispose();
   });
 });

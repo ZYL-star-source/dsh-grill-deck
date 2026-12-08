@@ -189,6 +189,68 @@ async function readJsonBody(req, limitBytes = 4096) {
 }
 
 /**
+ * 这条路由对所有本地网页都可达：浏览器里任何一个站点都能向 127.0.0.1:端口 发请求。
+ * webServer 自己不提供鉴权（见 dsh-host-webserver 的 Known Limitations：
+ * 「No server-wide authentication or origin policy — route owners enforce their own」），
+ * 所以来源判断是路由自己的责任。
+ *
+ * 判据只认「同源」：
+ * - `Sec-Fetch-Site: cross-site` 直接拒——浏览器会带上它，这条同时覆盖没有 Origin 的简单请求；
+ * - 带 `Origin` 的，host 必须等于请求的 `Host`，或等于本服务器对外公布的 origin
+ *   （反向代理改写 Host 时靠后者兜底）；
+ * - 不带 `Origin` 的（curl、测试、同源 GET）放行：非浏览器调用本来就不受同源策略约束，
+ *   挡住它们只会挡住用户自己。
+ *
+ * `Origin: null`（沙箱 iframe、file:// 页面）或解析不出 host 的一律拒绝。
+ *
+ * 覆盖不到的一类：DNS rebinding。攻击者让自己的域名解析到 127.0.0.1，此时 Host 与
+ * Origin 都是那个域名、彼此一致，按同源判据看不出来。要挡它得把 Host 限定在回环名或
+ * 本机公布地址，那会连「同机反代 + 保留公网 Host」的合法部署一起挡掉，而这条路由只
+ * 涉及一个界面语言偏好，所以不做。
+ */
+function isCrossSiteRequest(req, ownOriginHost) {
+  const headers = (req && req.headers) || {};
+  const fetchSite = headers['sec-fetch-site'];
+  if (typeof fetchSite === 'string' && fetchSite.trim().toLowerCase() === 'cross-site') return true;
+
+  const origin = headers.origin;
+  if (typeof origin !== 'string' || origin.trim() === '') return false;
+
+  let originHost;
+  try {
+    originHost = new URL(origin.trim()).host.toLowerCase();
+  } catch {
+    return true;
+  }
+  if (originHost === '') return true;
+
+  const host = headers.host;
+  if (typeof host === 'string' && host.trim().toLowerCase() === originHost) return false;
+  return originHost !== ownOriginHost;
+}
+
+/** 本服务器的 origin host；尚未绑定端口时 getOrigin() 会抛，取不到就只按 Host 比对。 */
+function ownOriginHost(webCtx) {
+  try {
+    const server = webCtx.webServer;
+    if (typeof server.getOrigin !== 'function') return '';
+    return new URL(server.getOrigin()).host.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 写偏好只接受 JSON。
+ * 跨站的 `text/plain` PUT 是「简单请求」，浏览器不发预检就放行了；要求 JSON 之后
+ * 它必须先过预检，而没有 CORS 放行头的本站会直接拒掉预检。
+ */
+function hasJsonContentType(req) {
+  const value = ((req && req.headers) || {})['content-type'];
+  return typeof value === 'string' && /^application\/json\b/i.test(value.trim());
+}
+
+/**
  * 补齐并去重问题 id。
  *
  * id 只是回传答案时的关联键，插件自己按位生成就够，没必要让整轮弹卡失败——
@@ -394,6 +456,10 @@ function apply(ctx, config) {
   // 而不是写进 inject 让整个插件等一个可能永远不出现的服务。
   ctx.inject(['webServer'], (webCtx) => {
     const handler = async (req, res) => {
+      if (isCrossSiteRequest(req, ownOriginHost(webCtx))) {
+        sendJson(res, 403, { error: 'cross-origin request refused' });
+        return;
+      }
       const method = String(req.method || 'GET').toUpperCase();
       const file = preferenceFilePath();
       if (method === 'GET') {
@@ -405,6 +471,10 @@ function apply(ctx, config) {
       }
       if (method !== 'PUT') {
         sendJson(res, 405, { error: 'method not allowed' });
+        return;
+      }
+      if (!hasJsonContentType(req)) {
+        sendJson(res, 415, { error: 'content-type must be application/json' });
         return;
       }
       const preference = normalizePreference(await readJsonBody(req));
