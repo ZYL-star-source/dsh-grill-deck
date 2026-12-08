@@ -77,7 +77,11 @@ const GRILL_ROUND_DESCRIPTION = [
   'and 2-5 options; put the recommended answer first and append "(Recommended)" to its label. Carry the complete question',
   'body (background, tradeoffs, what each option means) in the detail field as Markdown. Set multi_select only when',
   'several options can apply at once. Wait for the result (the chosen labels plus any free-text notes the user typed)',
-  'before asking the next round.'
+  'before asking the next round.',
+  'The arguments are sent as JSON: quote with 「」 and never put an ASCII double quote inside a string value,',
+  'because one unescaped quote makes the whole call invalid and the round is lost before any card is shown.',
+  'Keep each detail under 300 characters, and ask at most four questions per round — split a bigger frontier',
+  'into consecutive rounds.'
 ].join(' ');
 
 function skillRegistrations() {
@@ -184,30 +188,68 @@ async function readJsonBody(req, limitBytes = 4096) {
   }
 }
 
-function validateIds(questions) {
-  const ids = new Set();
-  for (const question of questions) {
-    if (typeof question.id !== 'string' || question.id === '') {
-      throw new Error('each question needs a non-empty string id');
+/**
+ * 补齐并去重问题 id。
+ *
+ * id 只是回传答案时的关联键，插件自己按位生成就够，没必要让整轮弹卡失败——
+ * 真实会话里出现过模型把 6 道题的 id 全写丢、工具抛错、只能重发一轮的情况。
+ * 缺 id / 空白 id / 重复 id 一律就地修好，问题顺序保持不变；卡片上看到的
+ * id 与回传的 id 始终是同一份，所以按 id 对答案不会错位。
+ *
+ * 反过来，缺 question 文案是硬错误：卡片上没有题干，用户无从点选。
+ */
+function normalizeQuestions(questions) {
+  const seen = new Set();
+  return questions.map((question, index) => {
+    if (question === null || typeof question !== 'object' || Array.isArray(question)) {
+      throw new Error(`question #${index + 1} must be an object`);
     }
-    if (ids.has(question.id)) {
-      throw new Error(`question id ${JSON.stringify(question.id)} must be unique within this call`);
+    if (typeof question.question !== 'string' || question.question.trim() === '') {
+      throw new Error(`question #${index + 1} needs a non-empty "question" summary`);
     }
-    ids.add(question.id);
-  }
+    const raw = typeof question.id === 'string' ? question.id.trim() : '';
+    const base = raw === '' ? `q${index + 1}` : raw;
+    let id = base;
+    let suffix = 2;
+    while (seen.has(id)) {
+      id = `${base}#${suffix}`;
+      suffix += 1;
+    }
+    seen.add(id);
+    return { ...question, id };
+  });
+}
+
+/** 卡片能渲染的选项：对象且 label 非空；其余一律丢弃而不是让渲染抛错。 */
+function isRenderableOption(option) {
+  return option !== null
+    && typeof option === 'object'
+    && !Array.isArray(option)
+    && typeof option.label === 'string'
+    && option.label.trim() !== '';
 }
 
 function questionItems(questions) {
-  return questions.map((question) => ({
-    id: question.id,
-    question: question.question,
-    ...(question.detail !== undefined && question.detail !== '' ? { detail: question.detail } : {}),
-    ...(question.header !== undefined ? { header: question.header } : {}),
-    ...(question.options !== undefined && question.options.length > 0
-      ? { options: question.options.map((option) => ({ ...option })) }
-      : {}),
-    ...(question.multi_select !== undefined ? { multiSelect: question.multi_select } : {})
-  }));
+  return questions.map((question) => {
+    const options = Array.isArray(question.options)
+      ? question.options.filter(isRenderableOption)
+      : [];
+    return {
+      id: question.id,
+      question: question.question,
+      ...(typeof question.detail === 'string' && question.detail !== '' ? { detail: question.detail } : {}),
+      ...(typeof question.header === 'string' && question.header !== '' ? { header: question.header } : {}),
+      ...(options.length > 0
+        ? {
+          options: options.map((option) => ({
+            label: option.label,
+            ...(typeof option.description === 'string' ? { description: option.description } : {})
+          }))
+        }
+        : {}),
+      ...(question.multi_select === true ? { multiSelect: true } : {})
+    };
+  });
 }
 
 // 这三句是投影的持久化契约：command/done.text 会被 parseModeText 回放成机器状态。
@@ -491,12 +533,12 @@ function apply(ctx, config) {
       if (!Array.isArray(args.questions) || args.questions.length === 0) {
         throw new Error('grill_round requires at least one question');
       }
-      validateIds(args.questions);
+      const questions = normalizeQuestions(args.questions);
       if (exec.agent === undefined) {
         throw new Error('grill_round requires a live agent session');
       }
       const result = await ctx.userQuestions.ask({
-        questions: questionItems(args.questions),
+        questions: questionItems(questions),
         agent: exec.agent,
         signal: exec.signal,
         wait: { callId: exec.callId }

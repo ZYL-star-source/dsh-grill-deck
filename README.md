@@ -55,10 +55,13 @@ The mode instruction is not a stored flag. It is produced when a request is asse
 
 Turning the mode on or off is written to the session log, and the state in the interface is derived from it. After a restart or a resume, the UI and the model still agree.
 
+Each question carries an `id`, used only to match an answer back to its question. If the model omits one, the plugin fills it in by position (`q1`, `q2`, …) rather than rejecting the round.
+
 ## Known limits
 
 - A forked session inherits its parent's mode.
 - The instruction is a hint. It changes what the model is told to do; it does not restrict any tool.
+- The model writes the `grill_round` arguments itself. If that JSON is malformed — an unescaped quote inside a string — the round ends before the card is shown; sending the same message again is enough, since the session history is intact.
 
 ## License
 

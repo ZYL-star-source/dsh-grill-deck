@@ -1,6 +1,6 @@
 {
   "name": "dsh-grill-deck",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Grill 问答模式插件：输入框内的开关一键把会话切换为追问访谈模式，每轮问题以弹卡呈现，点选选项回答并可附补充说明，免逐字输入。｜A Grill Q&A mode plugin: a switch inside the composer arms a session for relentless interviews; every round pops the answer card with clickable options and optional free-text notes.",
   "icon": "./icon.svg",
   "license": "MIT",
@@ -24,7 +24,7 @@
   ],
   "type": "module",
   "engines": {
-    "dsh": "^0.2.1-rc.3"
+    "dsh": "^0.2.1-rc.2 || ^0.2.2-rc.1"
   },
   "scripts": {
     "test": "node --test --experimental-test-isolation=none"
@@ -49,6 +49,7 @@
     },
     "compatibility": {
       "dshReleases": {
+        "0.2.2-rc.5": "compatible",
         "0.2.1-rc.3": "compatible",
         "0.2.1-rc.2": "compatible",
         "0.2.0-rc.2": "compatible",
