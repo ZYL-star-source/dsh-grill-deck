@@ -33,17 +33,22 @@ Finding _facts_ is your job, never the user's. When a frontier question needs a 
 
 The session is done when the frontier is empty: every branch of the design tree visited, nothing left silently assumed. Do not act on it until the user confirms you have reached a shared understanding.`;
 
+/**
+ * grill-with-docs 的文档规则**不在这里复制**。
+ *
+ * 官方就是组合两个技能：`grill-with-docs` 本体只有一句「调用 grilling 和
+ * domain-modeling」；文件布局（GLOSSARY.md / docs/adr/ / 多上下文的
+ * GLOSSARY-MAP.md）、格式文件、懒创建、以及「什么时候值得写 ADR」全由
+ * domain-modeling 定义。
+ *
+ * 早先这里内联过一份 200 字的压缩版，结果压丢了多上下文结构，还会随官方技能
+ * 更新而腐烂。现在改为指针 + 一条兜底判据：模型自己去加载那份完整规则。
+ */
 const DOCS_EXTENSION = `
 
-**Producing docs as you go (grill-with-docs):** While interviewing, also build and sharpen the project's domain model:
+**Producing docs as you go (grill-with-docs):** Before your first writing action, load the \`domain-modeling\` skill with the \`skill\` tool and follow it alongside this interview. It owns the file layout (\`GLOSSARY.md\`, \`docs/adr/\`, and the multi-context \`GLOSSARY-MAP.md\`), the \`GLOSSARY-FORMAT.md\` / \`ADR-FORMAT.md\` formats, lazy file creation, and the criteria for when an ADR is warranted.
 
-- Challenge terms against the existing GLOSSARY.md and call out conflicts immediately.
-- When the user uses vague or overloaded terms, propose a precise canonical term and ask which one they mean.
-- Stress-test domain relationships with concrete edge-case scenarios.
-- When the user states how something works, check whether the code agrees and surface contradictions.
-- Update GLOSSARY.md inline the moment a term is resolved; keep it a glossary of concepts, free of implementation details, not a spec or scratch pad.
-- Offer an ADR under docs/adr/ only when the decision is hard to reverse, surprising without context, and the result of a real trade-off. Follow the local ADR-FORMAT.md and GLOSSARY-FORMAT.md when they exist.
-- Create files lazily: only when there is something to write.`;
+If that skill is unavailable, fall back to its rule of thumb: create files lazily, update \`GLOSSARY.md\` the moment a term is resolved, and write an ADR only when the decision is hard to reverse, surprising without context, and the result of a real trade-off.`;
 
 export const GRILLING_SKILL = INTERVIEW_CORE;
 export const GRILL_ME_SKILL = INTERVIEW_CORE;
