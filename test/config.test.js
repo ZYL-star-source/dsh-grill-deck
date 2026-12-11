@@ -320,3 +320,60 @@ test('a write must carry application/json, so a cross-site simple request cannot
     dispose();
   });
 });
+
+/**
+ * 模式 section 的三种状态。
+ *
+ * 背景：系统提示词是 in-history 的，关闭模式只能让新请求不再追加访谈指令，已经写进
+ * 历史的那段会继续生效——所以关闭后必须显式注入「停」，否则模型接着按访谈办事。
+ */
+const sectionTextOf = (captured, id) => captured.section.text({ agent: { id } });
+
+test('the mode section is empty for a session that never armed', () => {
+  const { captured, ctx } = fakeContext();
+  const dispose = apply(ctx, undefined);
+  assert.equal(sectionTextOf(captured, 'agent-1'), '');
+  assert.equal(captured.section.text({}), '');
+  dispose();
+});
+
+test('switching the mode off replaces the interview instructions with an explicit stop', async () => {
+  const { captured, ctx } = fakeContext();
+  const dispose = apply(ctx, undefined);
+  const agent = { id: 'agent-1' };
+
+  await captured.command.handler({ agent, rawInput: 'grill-me' });
+  assert.match(sectionTextOf(captured, agent.id), /Grill Q&A interview mode/);
+
+  await captured.command.handler({ agent, rawInput: 'off' });
+  const text = sectionTextOf(captured, agent.id);
+  assert.match(text, /out of the Grill Q&A interview mode/);
+  assert.match(text, /do not call grill_round/);
+  assert.doesNotMatch(text, /Interview the user relentlessly/, 'the interview instructions must be gone');
+  dispose();
+});
+
+test('re-arming after off drops the stop instruction again', async () => {
+  const { captured, ctx } = fakeContext();
+  const dispose = apply(ctx, undefined);
+  const agent = { id: 'agent-1' };
+
+  await captured.command.handler({ agent, rawInput: 'off' });
+  assert.match(sectionTextOf(captured, agent.id), /do not call grill_round/);
+
+  await captured.command.handler({ agent, rawInput: 'grill-with-docs' });
+  const text = sectionTextOf(captured, agent.id);
+  assert.match(text, /Grill Q&A interview mode/);
+  assert.doesNotMatch(text, /do not call grill_round/);
+  dispose();
+});
+
+test('the stop instruction is scoped to the session that turned the mode off', async () => {
+  const { captured, ctx } = fakeContext();
+  const dispose = apply(ctx, undefined);
+  await captured.command.handler({ agent: { id: 'a1' }, rawInput: 'grill-me' });
+  await captured.command.handler({ agent: { id: 'a1' }, rawInput: 'off' });
+  assert.match(sectionTextOf(captured, 'a1'), /do not call grill_round/);
+  assert.equal(sectionTextOf(captured, 'a2'), '', 'another session must stay untouched');
+  dispose();
+});

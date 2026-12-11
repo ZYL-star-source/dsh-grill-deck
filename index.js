@@ -323,6 +323,19 @@ const MODE_SWITCH_TEXTS = {
 };
 
 /**
+ * 关闭模式后注入的反向指令。
+ *
+ * 系统提示词是 in-history 的：关掉模式只是让**新请求**不再追加访谈指令，已经写进
+ * 历史的那段「每轮用 grill_round 出卡」不会自己消失，模型会接着照做。所以关闭后
+ * 要显式说一句「停」，否则「关掉」只对宿主状态生效，对模型行为无效。
+ */
+const MODE_OFF_TEXT = [
+  'The user switched this session out of the Grill Q&A interview mode (dsh-grill-deck).',
+  'Stop the interview now: do not call grill_round, do not ask numbered rounds, and do not wait for card answers.',
+  'Answer normally again; decisions already settled in the conversation still hold.'
+].join(' ');
+
+/**
  * 从命令结果文本恢复机器状态（与 MODE_SWITCH_TEXTS 保持同源）。
  * 只认这三句：解析失败会静默保持原状态，所以这里的字符串不要本地化、不要改写。
  */
@@ -387,6 +400,9 @@ const grillModeProjectionDefinition = {
 function apply(ctx, config) {
   const disposers = [];
   const armed = new Map(); // sessionId -> mode
+  // 明确关掉过模式的会话：用来在关闭后注入反向指令，而不是让历史里那条旧指令继续生效。
+  // 只在本次进程内有效；重启后这里为空，但历史里已经留下了上次的「停」指令。
+  const disarmed = new Set();
   const agentSkills = new Map(); // sessionId -> dispose
   // 部署默认值；用户在设置页存下的偏好压过它
   const deploymentLanguage = config === undefined || config.optionsLanguage === undefined
@@ -439,6 +455,7 @@ function apply(ctx, config) {
     }
     if (state !== undefined && state.mode !== 'none') {
       armed.set(agent.id, state.mode);
+      disarmed.delete(agent.id);
     }
   }
 
@@ -531,6 +548,7 @@ function apply(ctx, config) {
       agentSkills.delete(id);
     }
     armed.delete(id);
+    disarmed.delete(id);
   }));
 
   // 3) 模式指令 section（全局注册，text 按当前组装的会话条件输出）
@@ -539,8 +557,10 @@ function apply(ctx, config) {
     order: MODE_ORDER,
     text: (context) => {
       const id = context && context.agent ? context.agent.id : undefined;
-      const mode = id === undefined ? undefined : armed.get(id);
-      return mode === undefined ? '' : modeSectionText(mode);
+      if (id === undefined) return '';
+      const mode = armed.get(id);
+      if (mode !== undefined) return modeSectionText(mode);
+      return disarmed.has(id) ? MODE_OFF_TEXT : '';
     }
   }));
 
@@ -659,6 +679,7 @@ function apply(ctx, config) {
       }
       if (input === 'off') {
         armed.delete(sessionId);
+        disarmed.add(sessionId);
         return { kind: 'success', text: MODE_SWITCH_TEXTS.off };
       }
       const skillName = input.split(/\s+/u)[0];
@@ -666,6 +687,7 @@ function apply(ctx, config) {
         return { kind: 'error', text: 'usage: /dsh-grill-deck <grilling|grill-me|grill-with-docs|off>' };
       }
       armed.set(sessionId, skillName);
+      disarmed.delete(sessionId);
       const mode = skillName === 'grill-with-docs' ? 'grill-with-docs' : 'grill-me';
       return { kind: 'success', text: MODE_SWITCH_TEXTS[mode] };
     }
@@ -673,6 +695,7 @@ function apply(ctx, config) {
 
   return () => {
     armed.clear();
+    disarmed.clear();
     for (const dispose of agentSkills.values()) {
       try { dispose(); } catch {}
     }
