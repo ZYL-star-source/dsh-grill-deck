@@ -103,8 +103,6 @@ window.__ModuleLoader__.load({
       '.grillans_popOptionDesc{color:var(--dsw-alias-label-caption);font-size:12px;line-height:18px}',
       '.grillans_popAnswer{margin-top:8px;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--dsw-alias-interactive-bg-hover) 50%,var(--dsw-alias-bg-base))}',
       '.grillans_popAnswerLabel{display:block;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;margin-bottom:2px}',
-      '.grillans_popClamp{max-height:120px;overflow:hidden}',
-      '.grillans_popMore{border:0;background:0 0;color:var(--dsw-alias-state-business-primary);font:inherit;font-size:12px;cursor:pointer;padding:2px 0 0}',
       // 设置页「Grill 问答卡」：一张卡片 + 三个单选 + 保存（沿用 DSH 设置页的卡片观感）
       '.grillcfg_root{display:flex;flex-direction:column;gap:12px;width:100%;max-width:760px}',
       '.grillcfg_card{border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-base);padding:14px 16px;display:flex;flex-direction:column;gap:12px}',
@@ -406,7 +404,18 @@ window.__ModuleLoader__.load({
       return typeof value === 'object' && value !== null && !Array.isArray(value);
     }
 
-    function questionsOf(raw) {
+    /**
+     * grill_round 原始参数 → 题面。宿主与客户端都走这一套规则：id 缺失按位补、id
+     * 去空白、重复 id 加 #n、question 必须非空、选项按 label 过滤、空 detail/header 丢弃。
+     *
+     * 浏览器侧无法 import 宿主的实现（DSH 客户端模块图是扁平的，一个插件只有一个模块
+     * 节点），所以这里是刻意的第二份实现；任何改动都要同步 index.js 的
+     * normalizeQuestions + questionItems，漂移由 test/parity.test.js 的三方对比表锁住。
+     *
+     * 与宿主唯一的差别是失败形态：宿主在 question 不合法时抛错（工具调用失败），
+     * 这里返回 null（同样不渲染）。
+     */
+    function parseQuestions(raw) {
       let parsed;
       try {
         parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -414,32 +423,46 @@ window.__ModuleLoader__.load({
         return null;
       }
       if (!isRecord(parsed) || !Array.isArray(parsed.questions) || parsed.questions.length === 0) return null;
+
+      const seen = new Set();
       const questions = [];
-      const ids = new Set();
-      for (const question of parsed.questions) {
-        if (!isRecord(question) || typeof question.id !== 'string' || typeof question.question !== 'string' || ids.has(question.id)) {
-          return null;
+      for (let index = 0; index < parsed.questions.length; index += 1) {
+        const question = parsed.questions[index];
+        if (!isRecord(question)) return null;
+        if (typeof question.question !== 'string' || question.question.trim() === '') return null;
+
+        const rawId = typeof question.id === 'string' ? question.id.trim() : '';
+        const base = rawId === '' ? `q${index + 1}` : rawId;
+        let id = base;
+        let suffix = 2;
+        while (seen.has(id)) {
+          id = `${base}#${suffix}`;
+          suffix += 1;
         }
-        ids.add(question.id);
-        let options;
-        if (Array.isArray(question.options)) {
-          options = question.options
-            .filter((option) => isRecord(option) && typeof option.label === 'string')
-            .map((option) => ({
-              label: option.label,
-              ...(typeof option.description === 'string' ? { description: option.description } : {})
-            }));
-        }
+        seen.add(id);
+
+        const options = Array.isArray(question.options)
+          ? question.options.filter(isRenderableOption).map((option) => ({
+            label: option.label,
+            ...(typeof option.description === 'string' ? { description: option.description } : {})
+          }))
+          : [];
+
         questions.push({
-          id: question.id,
+          id,
           question: question.question,
-          ...(typeof question.detail === 'string' ? { detail: question.detail } : {}),
-          ...(typeof question.header === 'string' ? { header: question.header } : {}),
-          ...(options !== undefined && options.length > 0 ? { options } : {}),
+          ...(typeof question.detail === 'string' && question.detail !== '' ? { detail: question.detail } : {}),
+          ...(typeof question.header === 'string' && question.header !== '' ? { header: question.header } : {}),
+          ...(options.length > 0 ? { options } : {}),
           ...(question.multi_select === true ? { multiSelect: true } : {})
         });
       }
       return questions;
+    }
+
+    /** 卡片能渲染的选项：对象且 label 非空——与宿主 isRenderableOption 同一规则。 */
+    function isRenderableOption(option) {
+      return isRecord(option) && typeof option.label === 'string' && option.label.trim() !== '';
     }
 
     function answersOf(block) {
@@ -489,7 +512,7 @@ window.__ModuleLoader__.load({
           answers = answersOf(block);
         }
       }
-      const questions = questionsOf(isRecord(block) ? block.argsRaw : undefined);
+      const questions = parseQuestions(isRecord(block) ? block.argsRaw : undefined);
       const count = questions === null ? 0 : questions.length;
 
       if (state === 'running') {
@@ -569,36 +592,6 @@ window.__ModuleLoader__.load({
         return null;
       }
       return isRecord(parsed) ? parsed : null;
-    }
-
-    /** grill_round 参数 → 题面（id 唯一、id+question 必填；其余字段只留气泡需要的 header） */
-    function callQuestionsOf(value) {
-      if (!isRecord(value) || !Array.isArray(value.questions) || value.questions.length === 0) return null;
-      const ids = new Set();
-      const questions = [];
-      for (const question of value.questions) {
-        if (!isRecord(question) || typeof question.id !== 'string' || typeof question.question !== 'string'
-          || ids.has(question.id)) return null;
-        ids.add(question.id);
-        let options;
-        if (Array.isArray(question.options)) {
-          options = question.options
-            .filter((option) => isRecord(option) && typeof option.label === 'string')
-            .map((option) => ({
-              label: option.label,
-              ...(typeof option.description === 'string' ? { description: option.description } : {})
-            }));
-        }
-        questions.push({
-          id: question.id,
-          question: question.question,
-          ...(typeof question.detail === 'string' ? { detail: question.detail } : {}),
-          ...(typeof question.header === 'string' ? { header: question.header } : {}),
-          ...(options !== undefined && options.length > 0 ? { options } : {}),
-          ...(question.multi_select === true ? { multiSelect: true } : {})
-        });
-      }
-      return questions;
     }
 
     /** 工具结果 → answers（题数与 id 必须一一对应；pending/错误/畸形结果不生成气泡） */
@@ -797,7 +790,7 @@ window.__ModuleLoader__.load({
       start(_context, match) {
         const event = match.event;
         const args = event.type === 'tool/call' ? jsonValue(event.data.arguments) : event.data.arguments;
-        return { questions: callQuestionsOf(args), answers: undefined, seq: 0, time: 0, callId: '' };
+        return { questions: parseQuestions(args), answers: undefined, seq: 0, time: 0, callId: '' };
       },
       update(context, match) {
         const state = context.state;
@@ -847,7 +840,6 @@ window.__ModuleLoader__.load({
       const [copied, setCopied] = useState(false);
       const [openId, setOpenId] = useState(null);
       const [anchor, setAnchor] = useState(null);
-      const [detailOpen, setDetailOpen] = useState(false);
       const popRef = useRef(null);
       const triggerRef = useRef(null);
 
@@ -890,7 +882,6 @@ window.__ModuleLoader__.load({
         }
         triggerRef.current = event.currentTarget;
         setAnchor(event.currentTarget.getBoundingClientRect());
-        setDetailOpen(false);
         setOpenId(questionId);
       };
 
@@ -914,7 +905,6 @@ window.__ModuleLoader__.load({
           const selected = new Set(data.answers.find((item) => item.id === question.id)?.selected ?? []);
           const answer = answerTextOf(data, question.id, zh);
           const detail = typeof question.detail === 'string' ? question.detail : '';
-          const longDetail = detail !== '' && (detail.split('\n').length > 6 || detail.length > 280);
           popover = h('div', {
             key: 'popover',
             ref: popRef,
@@ -925,13 +915,8 @@ window.__ModuleLoader__.load({
           },
             h('div', { className: 'grillans_popTitle' }, question.question),
             detail !== '' && h('div', {
-              className: 'grillans_popDetail' + (longDetail && !detailOpen ? ' grillans_popClamp' : '')
+              className: 'grillans_popDetail'
             }, renderMarkdown(detail, 'detail')),
-            longDetail && h('button', {
-              type: 'button',
-              className: 'grillans_popMore',
-              onClick: () => setDetailOpen(!detailOpen)
-            }, detailOpen ? (zh ? '收起' : 'Show less') : (zh ? '展开全文' : 'Show more')),
             Array.isArray(question.options) && question.options.length > 0 && h('ul', { className: 'grillans_popOptions' },
               question.options.map((option, index) => {
                 const isSelected = selected.has(option.label);
@@ -1006,6 +991,9 @@ window.__ModuleLoader__.load({
 
     return {
       inject: ['slots', 'remote', 'remote.commands', 'commandUi'],
+      // 测试钩子：宿主的 DSH 只读 apply / inject，这个键只给 test/parity.test.js 用。
+      // 客户端与宿主的解析规则必须一致，见 parseQuestions 的注释。
+      __parseQuestions: parseQuestions,
       apply(ctx) {
         ctx.effect(() => {
           if (typeof document === 'undefined') return undefined;
