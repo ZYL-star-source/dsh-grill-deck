@@ -204,9 +204,9 @@ async function readJsonBody(req, limitBytes = 4096) {
  * `Origin: null`（沙箱 iframe、file:// 页面）或解析不出 host 的一律拒绝。
  *
  * 覆盖不到的一类：DNS rebinding。攻击者让自己的域名解析到 127.0.0.1，此时 Host 与
- * Origin 都是那个域名、彼此一致，按同源判据看不出来。要挡它得把 Host 限定在回环名或
- * 本机公布地址，那会连「同机反代 + 保留公网 Host」的合法部署一起挡掉，而这条路由只
- * 涉及一个界面语言偏好，所以不做。
+ * Origin 都是那个域名、彼此一致，按同源判据看不出来。新版本的 DSH 由
+ * connection.requestRejection 的 Host 栅栏覆盖（Host 必须是回环/绑定 IP/受信 hosts，
+ * 并要求已签名的浏览器会话凭据）；这里只作为没有该服务时的回退。
  */
 function isCrossSiteRequest(req, ownOriginHost) {
   const headers = (req && req.headers) || {};
@@ -454,10 +454,24 @@ function apply(ctx, config) {
   // 1.6) 选项语言偏好：浏览器半边的设置页（settings.section）通过这条路由读写。
   // webServer 只在 Web 部署里存在（headless/TUI 没有），所以用 ctx.inject 做可选依赖，
   // 而不是写进 inject 让整个插件等一个可能永远不出现的服务。
+  //
+  // 浏览器信任栅栏：DSH 的 /api 只保护它自己的 prefix 路由，插件在裸 webServer 上注册的
+  // exact 路由排在它前面，所以这里必须自己接 connection.requestRejection —— 它先做
+  // Host/Origin 栅栏（Host 必须回环/绑定 IP/受信 hosts，sec-fetch-site: cross-site 直接
+  // 拒），再校验已签名的浏览器会话 cookie 或 API 凭据；两者都过才进入 handler。
+  // 旧版 DSH 没有该服务时退回本插件自己的跨站检查（见 isCrossSiteRequest）。
   ctx.inject(['webServer'], (webCtx) => {
+    const rejectionOf = (req) => {
+      const connection = webCtx.get('connection');
+      if (connection !== undefined && typeof connection.requestRejection === 'function') {
+        return connection.requestRejection(req);
+      }
+      return isCrossSiteRequest(req, ownOriginHost(webCtx)) ? 403 : undefined;
+    };
     const handler = async (req, res) => {
-      if (isCrossSiteRequest(req, ownOriginHost(webCtx))) {
-        sendJson(res, 403, { error: 'cross-origin request refused' });
+      const rejected = rejectionOf(req);
+      if (rejected !== undefined) {
+        sendJson(res, rejected, { error: rejected === 401 ? 'unauthorized' : 'forbidden' });
         return;
       }
       const method = String(req.method || 'GET').toUpperCase();

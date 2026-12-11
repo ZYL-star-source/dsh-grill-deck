@@ -107,7 +107,13 @@ function fakeContext() {
     },
     inject: (deps, callback) => {
       captured.injectDeps = deps;
-      callback({ logger: ctx.logger, effect: ctx.effect, webServer });
+      callback({
+        logger: ctx.logger,
+        effect: ctx.effect,
+        webServer,
+        // 旧版没有 connection 服务：路由退回插件自己的跨站检查；用例可注入替换
+        get: (name) => (name === 'connection' ? captured.connection : undefined)
+      });
       return stop();
     }
   };
@@ -281,6 +287,20 @@ test('same-origin, proxied and non-browser callers still pass', async () => {
       const got = await callRoute(captured.route, 'GET', undefined, headers);
       assert.equal(got.status, 200, `rejected ${JSON.stringify(headers)}`);
     }
+    dispose();
+  });
+});
+
+test('the route runs behind the connection trust fence when the Host provides one', async () => {
+  await withHome(async () => {
+    const { captured, ctx } = fakeContext();
+    const dispose = apply(ctx, { optionsLanguage: 'zh' });
+    captured.connection = { requestRejection: () => 401 };
+    assert.deepEqual(await callRoute(captured.route, 'GET'), { status: 401, json: { error: 'unauthorized' } });
+    captured.connection = { requestRejection: () => 403 };
+    assert.deepEqual(await callRoute(captured.route, 'GET'), { status: 403, json: { error: 'forbidden' } });
+    captured.connection = { requestRejection: () => undefined };
+    assert.deepEqual(await callRoute(captured.route, 'GET'), { status: 200, json: { optionsLanguage: 'zh' } });
     dispose();
   });
 });
