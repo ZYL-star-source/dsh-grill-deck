@@ -5,6 +5,18 @@ window.__ModuleLoader__.load({
     const { useState, useEffect, useReducer, useRef, useCallback } = React;
     const h = React.createElement;
 
+    /**
+     * 问题详情弹窗要 portal 到 document.body：聊天滚动容器带 container-type（layout
+     * containment 会给 fixed 后代建包含块）且 overflow 裁切，行内浮层跑不出去。
+     * react-dom 在浏览器模块表里（官方客户端与 dsh-pet 都在直接 require），取不到时退回行内渲染。
+     */
+    let ReactDOM = null;
+    try {
+      ReactDOM = require('react-dom');
+    } catch {
+      ReactDOM = null;
+    }
+
     /** 菜单行图标：自绘 SVG（火苗 + 对话气泡 + 选项圆点），与插件 icon.svg 同款 */
     function GrillDeckIcon() {
       return h('svg', {
@@ -57,6 +69,42 @@ window.__ModuleLoader__.load({
       '.grillqa_qaItem{border:.5px solid var(--dsw-alias-border-l1);border-radius:8px;padding:6px 10px;background:var(--dsw-alias-bg-layer-1)}',
       '.grillqa_qaQ{color:var(--dsw-alias-label-primary);font-size:12px}',
       '.grillqa_qaA{color:var(--dsw-alias-label-secondary);font-size:12px;margin-top:2px}',
+      // 已答气泡：右对齐、静态展开每题 Q/A（对标官方「已答问题」气泡，自绘以免依赖 ui-primitives）
+      '.grillans_row{display:flex;flex-direction:column;align-items:flex-end;gap:4px;padding:4px 0}',
+      '.grillans_bubble{max-width:72%;border-radius:var(--dsw-radius-xl);background:var(--dsw-specific-bubble);color:var(--dsw-alias-label-primary);font-size:var(--dsh-content-font-size,14px);line-height:calc(22px + var(--dsh-content-font-delta,0px));text-align:left;overflow-wrap:anywhere;padding:10px 16px}',
+      '.grillans_label{display:block;color:var(--dsw-alias-label-secondary);font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(18px + var(--dsh-content-font-delta-secondary,0px))}',
+      '.grillans_details{margin:8px 0 0;padding:8px 0 0;border-top:1px solid color-mix(in srgb,var(--dsw-alias-label-secondary) 24%,transparent)}',
+      '.grillans_item+.grillans_item{margin-top:10px}',
+      '.grillans_question{display:block;color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 60%,var(--dsw-alias-label-secondary) 40%);font-size:12px}',
+      '.grillans_item:hover .grillans_question,.grillans_item:focus-visible .grillans_question{color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 85%,var(--dsw-alias-label-secondary) 15%)}',
+      '.grillans_answer{margin:3px 0 0;color:var(--dsw-alias-label-primary);font-size:var(--dsh-content-font-size,14px)}',
+      '.grillans_answerLabel{color:var(--dsw-alias-label-secondary);margin-right:4px}',
+      '.grillans_actions{display:flex;align-items:center;gap:8px;margin-top:2px}',
+      '.grillans_time{color:var(--dsw-alias-label-caption);font-size:11px}',
+      '.grillans_action{border:0;background:0 0;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;cursor:pointer;padding:0}',
+      '.grillans_action:hover{color:var(--dsw-alias-label-primary)}',
+      '.grillans_item{cursor:pointer;border-radius:6px}',
+      '.grillans_item:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}',
+      // 问题详情弹窗：portal 到 body，逃出聊天滚动容器的 layout containment 与 overflow 裁切
+      '.grillans_pop{position:fixed;z-index:1300;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);border:.5px solid var(--dsw-alias-border-l1);border-radius:12px;box-shadow:var(--dsw-elevation-prominent);padding:12px 14px;overflow:auto;font-size:13px;line-height:20px;text-align:left}',
+      '.grillans_popTitle{font-weight:600;margin:0 0 6px}',
+      '.grillans_popPara{margin:0 0 6px;white-space:pre-wrap}',
+      '.grillans_popHead{margin:0 0 6px;font-weight:600}',
+      '.grillans_popList{margin:0 0 6px;padding-left:18px}',
+      '.grillans_popCode{background:var(--dsw-alias-bg-layer-1);border-radius:4px;padding:0 4px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}',
+      '.grillans_popLink{color:var(--dsw-alias-state-business-primary);text-decoration:underline}',
+      '.grillans_popOptions{list-style:none;margin:8px 0 0;padding:8px 0 0;border-top:1px solid color-mix(in srgb,var(--dsw-alias-label-secondary) 24%,transparent)}',
+      '.grillans_popOption{display:flex;align-items:flex-start;gap:8px;padding:4px 0}',
+      '.grillans_popDot{width:12px;height:12px;border-radius:999px;border:1.5px solid var(--dsw-alias-label-secondary);flex:none;margin-top:4px;box-sizing:border-box}',
+      '.grillans_popDotOn{border-color:var(--dsw-alias-state-business-primary);background:radial-gradient(circle,var(--dsw-alias-state-business-primary) 0 3px,transparent 3.2px)}',
+      '.grillans_popOptionBody{display:flex;flex-direction:column;min-width:0}',
+      '.grillans_popOptionLabel{color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}',
+      '.grillans_popOptionSelected .grillans_popOptionLabel{color:var(--dsw-alias-label-primary);font-weight:600}',
+      '.grillans_popOptionDesc{color:var(--dsw-alias-label-caption);font-size:12px;line-height:18px}',
+      '.grillans_popAnswer{margin-top:8px;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--dsw-alias-interactive-bg-hover) 50%,var(--dsw-alias-bg-base))}',
+      '.grillans_popAnswerLabel{display:block;color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;margin-bottom:2px}',
+      '.grillans_popClamp{max-height:120px;overflow:hidden}',
+      '.grillans_popMore{border:0;background:0 0;color:var(--dsw-alias-state-business-primary);font:inherit;font-size:12px;cursor:pointer;padding:2px 0 0}',
       // 设置页「Grill 问答卡」：一张卡片 + 三个单选 + 保存（沿用 DSH 设置页的卡片观感）
       '.grillcfg_root{display:flex;flex-direction:column;gap:12px;width:100%;max-width:760px}',
       '.grillcfg_card{border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-base);padding:14px 16px;display:flex;flex-direction:column;gap:12px}',
@@ -385,6 +433,7 @@ window.__ModuleLoader__.load({
         questions.push({
           id: question.id,
           question: question.question,
+          ...(typeof question.detail === 'string' ? { detail: question.detail } : {}),
           ...(typeof question.header === 'string' ? { header: question.header } : {}),
           ...(options !== undefined && options.length > 0 ? { options } : {}),
           ...(question.multi_select === true ? { multiSelect: true } : {})
@@ -422,10 +471,12 @@ window.__ModuleLoader__.load({
       return answers;
     }
 
-    /** grill_round 工具调用行：状态、重开问题卡、问答摘要 */
+    /** grill_round 工具调用行：状态、重开问题卡、查看已答内容 */
     function GrillRoundRow(props) {
-      const { block, callId, revealPanel } = props;
+      const { block, callId, revealPanel, reviewAnswers } = props;
       const zh = useGrillLang() === 'zh';
+      // 「查看回答」打不开官方只读卡（没有 ui-user-questions 或面板能力缺失）时，退化为行内展开
+      const [showList, setShowList] = useState(false);
       let state = 'running';
       let errorCode;
       let answers = null;
@@ -474,11 +525,8 @@ window.__ModuleLoader__.load({
         const byId = new Map(answers.map((answer) => [answer.id, answer]));
         for (const question of questions) {
           const answer = byId.get(question.id);
-          const chosen = answer !== undefined && answer.selected.length > 0
-            ? answer.selected.join('、')
-            : (zh ? '（跳过）' : '(skipped)');
-          const note = answer !== undefined && answer.custom ? ` — ${answer.custom}` : '';
-          lines.push({ q: question.question, a: chosen + note });
+          const text = answer === undefined ? '' : answerText(answer.selected, answer.custom, zh);
+          lines.push({ q: question.question, a: text === '' ? (zh ? '（跳过）' : '(skipped)') : text });
         }
       }
       return h('div', { className: 'grillqa_row', 'data-tool': 'grill_round', 'data-state': 'settled' },
@@ -487,11 +535,472 @@ window.__ModuleLoader__.load({
             h('span', { className: 'grillqa_rowTitle' }, zh ? 'Grill 问答' : 'Grill Q&A'),
             h('span', { className: 'grillqa_rowSep' }, '·'),
             h('span', { className: 'grillqa_rowOk' },
-              zh ? `已答 ${answered}/${total} 问` : `${answered}/${total} answered`)),
-          lines.length > 0 && h('div', { className: 'grillqa_qaList' },
+              zh ? `已答 ${answered}/${total} 问` : `${answered}/${total} answered`),
+            questions !== null && answers !== null && h('button', {
+              type: 'button',
+              className: 'grillqa_panelBtn',
+              onClick: () => {
+                // 优先打开官方的只读「已答卡」；拿不到面板能力就在行内展开问答列表
+                if (typeof reviewAnswers === 'function') {
+                  try {
+                    if (reviewAnswers(callId, { questions, answers }) === true) return;
+                  } catch {
+                    // 面板能力异常：退回行内列表
+                  }
+                }
+                setShowList(true);
+              }
+            }, zh ? '查看回答' : 'View answers')),
+          showList && lines.length > 0 && h('div', { className: 'grillqa_qaList' },
             lines.map((line, index) => h('div', { key: index, className: 'grillqa_qaItem' },
               h('div', { className: 'grillqa_qaQ' }, line.q),
               h('div', { className: 'grillqa_qaA' }, line.a)))))
+      );
+    }
+
+    const GRILL_ANSWER_KIND = 'grill-round-answer';
+
+    /** JSON 对象或 null（工具参数/结果里的文本一律按 JSON 读） */
+    function jsonValue(text) {
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        return null;
+      }
+      return isRecord(parsed) ? parsed : null;
+    }
+
+    /** grill_round 参数 → 题面（id 唯一、id+question 必填；其余字段只留气泡需要的 header） */
+    function callQuestionsOf(value) {
+      if (!isRecord(value) || !Array.isArray(value.questions) || value.questions.length === 0) return null;
+      const ids = new Set();
+      const questions = [];
+      for (const question of value.questions) {
+        if (!isRecord(question) || typeof question.id !== 'string' || typeof question.question !== 'string'
+          || ids.has(question.id)) return null;
+        ids.add(question.id);
+        let options;
+        if (Array.isArray(question.options)) {
+          options = question.options
+            .filter((option) => isRecord(option) && typeof option.label === 'string')
+            .map((option) => ({
+              label: option.label,
+              ...(typeof option.description === 'string' ? { description: option.description } : {})
+            }));
+        }
+        questions.push({
+          id: question.id,
+          question: question.question,
+          ...(typeof question.detail === 'string' ? { detail: question.detail } : {}),
+          ...(typeof question.header === 'string' ? { header: question.header } : {}),
+          ...(options !== undefined && options.length > 0 ? { options } : {}),
+          ...(question.multi_select === true ? { multiSelect: true } : {})
+        });
+      }
+      return questions;
+    }
+
+    /** 工具结果 → answers（题数与 id 必须一一对应；pending/错误/畸形结果不生成气泡） */
+    function resultAnswersOf(questions, message) {
+      if (!isRecord(message) || message.isError === true) return undefined;
+      const content = message.content;
+      if (!Array.isArray(content) || content.length !== 1) return undefined;
+      const part = content[0];
+      if (!isRecord(part) || part.type !== 'text' || typeof part.text !== 'string') return undefined;
+      const value = jsonValue(part.text);
+      if (value === null || value.pending === true || !Array.isArray(value.answers)
+        || value.answers.length !== questions.length) return undefined;
+      const ids = new Set(questions.map((question) => question.id));
+      const answers = [];
+      for (const answer of value.answers) {
+        if (!isRecord(answer) || typeof answer.id !== 'string' || !ids.delete(answer.id)
+          || !Array.isArray(answer.selected) || !answer.selected.every((item) => typeof item === 'string')
+          || (answer.custom !== undefined && typeof answer.custom !== 'string')) return undefined;
+        answers.push({
+          id: answer.id,
+          selected: [...answer.selected],
+          ...(answer.custom !== undefined ? { custom: answer.custom } : {})
+        });
+      }
+      return answers;
+    }
+
+    /** 推荐选项的约定后缀（工具描述要求模型把它写在标签结尾）——展示与复制时剥掉 */
+    const RECOMMENDED_SUFFIX = /\s*[（(]\s*recommended\s*[）)]\s*$/iu;
+
+    /** 去掉标签结尾的「(Recommended)」；剥成空串时保留原标签 */
+    function stripRecommended(label) {
+      const text = String(label);
+      const stripped = text.replace(RECOMMENDED_SUFFIX, '');
+      return stripped === '' ? text : stripped;
+    }
+
+    /** 一题答案的展示文本：所选（去后缀）用「、」连接，补充说明用「（补充：…）」标出；空串 = 跳过 */
+    function answerText(selected, custom, zh) {
+      const labels = (Array.isArray(selected) ? selected : [])
+        .map(stripRecommended)
+        .filter((label) => label !== '');
+      const note = typeof custom === 'string' && custom.trim() !== ''
+        ? `（${zh ? '补充' : 'note'}：${custom.trim()}）`
+        : '';
+      const base = labels.join(zh ? '、' : ', ');
+      if (base !== '' && note !== '') return `${base} ${note}`;
+      return base !== '' ? base : note;
+    }
+
+    /** 按问题 id 取展示文本（问题或答案缺失时为空串，由调用方显示「跳过」） */
+    function answerTextOf(data, id, zh) {
+      const answer = data.answers.find((item) => item.id === id);
+      return answer === undefined ? '' : answerText(answer.selected, answer.custom, zh);
+    }
+
+    /** 复制文本：每题问题 + 「答：」答案（含补充说明；跳过明确写出），与气泡展开态一致 */
+    function grillAnswerCopyText(data, zh) {
+      return data.questions.map((question) => {
+        const answer = answerTextOf(data, question.id, zh);
+        return `${question.question}\n${zh ? '答：' : 'A: '}${answer === '' ? (zh ? '（跳过）' : '(skipped)') : answer}`;
+      }).join('\n\n');
+    }
+
+    /** 写剪贴板；不可用或失败时返回 false（「已复制」提示只在成功时出现） */
+    function copyToClipboard(text) {
+      if (typeof navigator === 'undefined' || navigator.clipboard === undefined
+        || typeof navigator.clipboard.writeText !== 'function') return Promise.resolve(false);
+      return navigator.clipboard.writeText(text).then(() => true, () => false);
+    }
+
+    /** 气泡时间：HH:MM，读不到有效时间就返回空串 */
+    function formatBubbleTime(time) {
+      if (typeof time !== 'number' || !Number.isFinite(time)) return '';
+      try {
+        return new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
+          .format(new Date(time));
+      } catch {
+        return '';
+      }
+    }
+
+    /**
+     * 行内 Markdown：**粗体**、*斜体*、`代码`、[文本](http(s) 链接)。
+     * 全部渲染成 React 文本节点（不碰 innerHTML），外部内容按纯文本对待。
+     */
+    const INLINE_MARKDOWN = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\n]+\*|\[[^\]]+\]\([^)\s]+\))/gu;
+
+    function renderInlineMarkdown(text, keyBase) {
+      const nodes = [];
+      let last = 0;
+      let index = 0;
+      let match;
+      INLINE_MARKDOWN.lastIndex = 0;
+      while ((match = INLINE_MARKDOWN.exec(text)) !== null) {
+        if (match.index > last) nodes.push(text.slice(last, match.index));
+        const token = match[0];
+        const key = `${keyBase}:${index}`;
+        if (token.startsWith('**')) {
+          nodes.push(h('strong', { key }, token.slice(2, -2)));
+        } else if (token.startsWith('`')) {
+          nodes.push(h('code', { key, className: 'grillans_popCode' }, token.slice(1, -1)));
+        } else if (token.startsWith('[')) {
+          const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/u.exec(token);
+          if (link !== null && /^https?:\/\//iu.test(link[2])) {
+            nodes.push(h('a', {
+              key,
+              href: link[2],
+              target: '_blank',
+              rel: 'noreferrer noopener',
+              className: 'grillans_popLink'
+            }, link[1]));
+          } else {
+            nodes.push(token);
+          }
+        } else {
+          nodes.push(h('em', { key }, token.slice(1, -1)));
+        }
+        index += 1;
+        last = match.index + token.length;
+      }
+      if (last < text.length) nodes.push(text.slice(last));
+      return nodes;
+    }
+
+    /** 最小 Markdown 块：段落、无序/有序列表、标题；每个非空行一段（保留原始换行） */
+    function renderMarkdown(text, keyBase) {
+      const lines = String(text).split('\n');
+      const blocks = [];
+      let list = null;
+      const flushList = () => {
+        if (list === null) return;
+        const items = list.items;
+        blocks.push(h(list.ordered ? 'ol' : 'ul', {
+          key: `${keyBase}:list${blocks.length}`,
+          className: 'grillans_popList'
+        }, items.map((item, index) => h('li', { key: `${keyBase}:li${index}` },
+          renderInlineMarkdown(item, `${keyBase}:li${index}`)))));
+        list = null;
+      };
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (trimmed === '') {
+          flushList();
+          continue;
+        }
+        const ordered = /^\d+[.)]\s+/.exec(trimmed);
+        const unordered = /^[-*]\s+/.exec(trimmed);
+        if (ordered !== null || unordered !== null) {
+          const orderedFlag = ordered !== null;
+          if (list !== null && list.ordered !== orderedFlag) flushList();
+          if (list === null) list = { ordered: orderedFlag, items: [] };
+          list.items.push(trimmed.replace(/^(\d+[.)]|[-*])\s+/u, ''));
+          continue;
+        }
+        flushList();
+        const heading = /^#{1,6}\s+(.+)$/u.exec(trimmed);
+        if (heading !== null) {
+          blocks.push(h('p', { key: `${keyBase}:h${blocks.length}`, className: 'grillans_popHead' },
+            renderInlineMarkdown(heading[1], `${keyBase}:h${blocks.length}`)));
+          continue;
+        }
+        blocks.push(h('p', { key: `${keyBase}:p${blocks.length}`, className: 'grillans_popPara' },
+          renderInlineMarkdown(line, `${keyBase}:p${blocks.length}`)));
+      }
+      flushList();
+      return blocks;
+    }
+
+    /**
+     * 已答气泡的会话节点定义：从 grill_round 的调用参数（题面）与结果（answers）派生。
+     * 与官方即时已答气泡同款做法——不写会话、不喂模型；刷新/重开后由历史事件重建。
+     * 只有答案批次完整（题数与 id 一一对应）才发布节点；取消/中断/迟到结果保持工具行。
+     */
+    const grillAnswerDefinition = {
+      kind: GRILL_ANSWER_KIND,
+      target: 'chat',
+      match(event) {
+        if (event.type === 'tool/call' && event.data.name === 'grill_round') {
+          return { id: String(event.data.callId), role: 'start' };
+        }
+        if (event.type === 'tool/ptc-dispatch-start' && event.data.name === 'grill_round') {
+          return { id: String(event.data.subCallId), role: 'start' };
+        }
+        if (event.type === 'tool/ptc-dispatch' && event.data.name === 'grill_round') {
+          return { id: String(event.data.subCallId), role: 'update' };
+        }
+        // 原生 tool/result 不带工具名：只挂 update；只有同名 callId 的 start 建立过上下文才生效
+        if (event.type === 'tool/result' && event.surfaceOp === 'append'
+          && isRecord(event.data.message) && isRecord(event.data.message.source)
+          && typeof event.data.message.source.callId === 'string') {
+          return { id: event.data.message.source.callId, role: 'update' };
+        }
+        return null;
+      },
+      start(_context, match) {
+        const event = match.event;
+        const args = event.type === 'tool/call' ? jsonValue(event.data.arguments) : event.data.arguments;
+        return { questions: callQuestionsOf(args), answers: undefined, seq: 0, time: 0, callId: '' };
+      },
+      update(context, match) {
+        const state = context.state;
+        if (state === undefined || state.questions === null) return state;
+        let message;
+        let callId;
+        if (match.event.type === 'tool/result') {
+          message = match.event.data.message;
+          callId = message.source.callId;
+        } else if (match.event.type === 'tool/ptc-dispatch') {
+          message = match.event.data;
+          callId = match.event.data.subCallId;
+        } else {
+          return state;
+        }
+        const answers = resultAnswersOf(state.questions, message);
+        if (answers === undefined) return state;
+        return { ...state, answers, seq: match.event.seq, time: match.event.time, callId: String(callId) };
+      },
+      buildViewNode(context) {
+        const state = context.state;
+        if (state === undefined || state.answers === undefined) return null;
+        return {
+          key: context.key,
+          id: context.id,
+          kind: GRILL_ANSWER_KIND,
+          target: 'chat',
+          anchorSeq: state.seq,
+          location: context.start?.location ?? { kind: 'unresolved' },
+          groupTree: 'turn',
+          visibility: 'visible',
+          data: {
+            callId: state.callId,
+            time: state.time,
+            questions: state.questions,
+            answers: state.answers
+          }
+        };
+      }
+    };
+
+    /** 已答气泡视图：右对齐、静态展开每题 Q/A；点题行弹出该题完整内容（正文/选项/答案） */
+    function GrillAnswerBubble(props) {
+      const node = props.node;
+      const data = isRecord(node) && isRecord(node.data) ? node.data : null;
+      const zh = useGrillLang() === 'zh';
+      const [copied, setCopied] = useState(false);
+      const [openId, setOpenId] = useState(null);
+      const [anchor, setAnchor] = useState(null);
+      const [detailOpen, setDetailOpen] = useState(false);
+      const popRef = useRef(null);
+      const triggerRef = useRef(null);
+
+      // 弹窗打开时：Esc、外部点击、滚动、窗口尺寸变化都关闭（弹窗内部滚动除外）
+      useEffect(() => {
+        if (openId === null) return undefined;
+        const inside = (target) => target instanceof Node && (
+          (popRef.current !== null && popRef.current.contains(target))
+          || (triggerRef.current !== null && triggerRef.current.contains(target))
+        );
+        const onPointerDown = (event) => { if (!inside(event.target)) setOpenId(null); };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') return;
+          setOpenId(null);
+          if (triggerRef.current !== null) triggerRef.current.focus();
+        };
+        const onScroll = (event) => { if (!inside(event.target)) setOpenId(null); };
+        const onResize = () => setOpenId(null);
+        document.addEventListener('pointerdown', onPointerDown, true);
+        document.addEventListener('keydown', onKeyDown, true);
+        document.addEventListener('scroll', onScroll, true);
+        window.addEventListener('resize', onResize);
+        return () => {
+          document.removeEventListener('pointerdown', onPointerDown, true);
+          document.removeEventListener('keydown', onKeyDown, true);
+          document.removeEventListener('scroll', onScroll, true);
+          window.removeEventListener('resize', onResize);
+        };
+      }, [openId]);
+
+      if (data === null || !Array.isArray(data.questions) || !Array.isArray(data.answers)) return null;
+      const label = zh ? 'Grill 问答 · 已答' : 'Grill Q&A · Answered';
+      const copyText = grillAnswerCopyText(data, zh);
+      const timeText = formatBubbleTime(data.time);
+
+      const toggleQuestion = (event, questionId) => {
+        if (openId === questionId) {
+          setOpenId(null);
+          return;
+        }
+        triggerRef.current = event.currentTarget;
+        setAnchor(event.currentTarget.getBoundingClientRect());
+        setDetailOpen(false);
+        setOpenId(questionId);
+      };
+
+      // 弹窗：题行下方；下方放不下就翻到上方；宽 320–420、最高 50vh、内部滚动
+      let popover = null;
+      if (openId !== null && anchor !== null) {
+        const question = data.questions.find((item) => item.id === openId);
+        if (question !== undefined) {
+          const viewportWidth = typeof window === 'undefined' ? 1024 : window.innerWidth;
+          const viewportHeight = typeof window === 'undefined' ? 768 : window.innerHeight;
+          const width = Math.min(420, viewportWidth - 32);
+          const left = Math.min(Math.max(anchor.left, 16), viewportWidth - width - 16);
+          const spaceBelow = viewportHeight - anchor.bottom - 16;
+          const placeAbove = spaceBelow < 280 && anchor.top > 280;
+          const style = {
+            left: `${left}px`,
+            width: `${width}px`,
+            maxHeight: `${Math.max(160, Math.min(viewportHeight * 0.5, viewportHeight - 32))}px`,
+            ...(placeAbove ? { bottom: `${viewportHeight - anchor.top + 8}px` } : { top: `${anchor.bottom + 8}px` })
+          };
+          const selected = new Set(data.answers.find((item) => item.id === question.id)?.selected ?? []);
+          const answer = answerTextOf(data, question.id, zh);
+          const detail = typeof question.detail === 'string' ? question.detail : '';
+          const longDetail = detail !== '' && (detail.split('\n').length > 6 || detail.length > 280);
+          popover = h('div', {
+            key: 'popover',
+            ref: popRef,
+            className: 'grillans_pop',
+            role: 'dialog',
+            'aria-label': question.question,
+            style
+          },
+            h('div', { className: 'grillans_popTitle' }, question.question),
+            detail !== '' && h('div', {
+              className: 'grillans_popDetail' + (longDetail && !detailOpen ? ' grillans_popClamp' : '')
+            }, renderMarkdown(detail, 'detail')),
+            longDetail && h('button', {
+              type: 'button',
+              className: 'grillans_popMore',
+              onClick: () => setDetailOpen(!detailOpen)
+            }, detailOpen ? (zh ? '收起' : 'Show less') : (zh ? '展开全文' : 'Show more')),
+            Array.isArray(question.options) && question.options.length > 0 && h('ul', { className: 'grillans_popOptions' },
+              question.options.map((option, index) => {
+                const isSelected = selected.has(option.label);
+                return h('li', {
+                  key: `${index}:${option.label}`,
+                  className: 'grillans_popOption' + (isSelected ? ' grillans_popOptionSelected' : '')
+                },
+                  h('span', {
+                    className: 'grillans_popDot' + (isSelected ? ' grillans_popDotOn' : ''),
+                    'aria-hidden': 'true'
+                  }),
+                  h('div', { className: 'grillans_popOptionBody' },
+                    h('span', { className: 'grillans_popOptionLabel' }, stripRecommended(option.label)),
+                    typeof option.description === 'string' && option.description !== ''
+                      && h('span', { className: 'grillans_popOptionDesc' }, stripRecommended(option.description))));
+              })),
+            h('div', { className: 'grillans_popAnswer' },
+              h('span', { className: 'grillans_popAnswerLabel' }, zh ? '你的回答' : 'Your answer'),
+              answer === '' ? (zh ? '（跳过）' : '(skipped)') : answer));
+        }
+      }
+
+      return h('div', {
+        className: 'grillans_row',
+        'data-grill-answer': String(data.callId ?? ''),
+        role: 'group',
+        'aria-label': label
+      },
+        h('div', { className: 'grillans_bubble' },
+          h('span', { className: 'grillans_label' }, label),
+          h('dl', { className: 'grillans_details' },
+            data.questions.map((question) => {
+              const answer = answerTextOf(data, question.id, zh);
+              return h('div', {
+                key: question.id,
+                className: 'grillans_item',
+                role: 'button',
+                tabIndex: 0,
+                'aria-expanded': openId === question.id ? 'true' : 'false',
+                'aria-label': question.question,
+                onClick: (event) => toggleQuestion(event, question.id),
+                onKeyDown: (event) => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return;
+                  event.preventDefault();
+                  toggleQuestion(event, question.id);
+                }
+              },
+                h('dt', { className: 'grillans_question' }, question.question),
+                h('dd', { className: 'grillans_answer' },
+                  h('span', { className: 'grillans_answerLabel' }, zh ? '答：' : 'A: '),
+                  answer === '' ? (zh ? '（跳过）' : '(skipped)') : answer));
+            }))),
+        h('div', { className: 'grillans_actions' },
+          timeText !== '' && h('span', { className: 'grillans_time' }, timeText),
+          h('button', {
+            type: 'button',
+            className: 'grillans_action',
+            title: copied ? (zh ? '已复制' : 'Copied') : (zh ? '复制' : 'Copy'),
+            onClick: () => {
+              copyToClipboard(copyText).then((ok) => {
+                if (!ok) return;
+                setCopied(true);
+                window.setTimeout(() => { setCopied(false); }, 1000);
+              });
+            }
+          }, copied ? (zh ? '已复制' : 'Copied') : (zh ? '复制' : 'Copy'))),
+        popover !== null && (ReactDOM !== null && typeof ReactDOM.createPortal === 'function'
+          ? ReactDOM.createPortal(popover, document.body)
+          : popover)
       );
     }
 
@@ -589,9 +1098,37 @@ window.__ModuleLoader__.load({
           name: 'tool.call.toolview',
           key: 'grill_round',
           inject: (sessionId) => ({
-            revealPanel: (callId) => ctx.get('userQuestionPanels')?.reveal(sessionId, callId) ?? false
+            revealPanel: (callId) => ctx.get('userQuestionPanels')?.reveal(sessionId, callId) ?? false,
+            // 打开官方的只读「已答卡」（任意 callId 通用）；能力缺失时返回 false，行内退回列表
+            reviewAnswers: (callId, record) => {
+              const panels = ctx.get('userQuestionPanels');
+              return panels !== undefined && panels !== null && typeof panels.review === 'function'
+                ? panels.review(sessionId, callId, record) === true
+                : false;
+            }
           })
         }, GrillRoundRow));
+
+        // 已答气泡：把 grill_round 的问答渲染成对话里的右对齐「已答」气泡（官方即时已答气泡同款）。
+        // 依赖客户端会话节点服务 uiConversation；旧版 DSH 没有该服务时这里等不到，静默跳过，
+        // 工具行照常提供「查看回答」。
+        ctx.inject(['uiConversation'], (scope) => {
+          const uiConversation = scope.uiConversation;
+          const register = uiConversation !== undefined && uiConversation.events !== undefined
+            ? uiConversation.events.register
+            : undefined;
+          if (typeof register !== 'function') return;
+          scope.effect(() => {
+            const stop = register.call(uiConversation.events, grillAnswerDefinition);
+            return () => {
+              if (typeof stop === 'function') stop();
+            };
+          }, 'dsh-grill-deck: answer bubble definition');
+          scope.slots.inject('conversation.chat.node', () => scope.slots.register({
+            name: 'conversation.chat.node',
+            key: GRILL_ANSWER_KIND
+          }, GrillAnswerBubble));
+        });
       }
     };
   }

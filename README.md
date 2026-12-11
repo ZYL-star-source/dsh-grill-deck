@@ -33,6 +33,22 @@ Restart DeepSeek Harness after installing.
 
 The mode is per session: with one conversation in interview mode, another conversation is unaffected.
 
+## Answered rounds
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ZYL-star-source/dsh-grill-deck/main/docs/screenshots/answered-round.png" alt="A right-aligned Grill Q&A · Answered bubble in the transcript: each question with the answer that was chosen, plus the time and a copy action" width="880" />
+</p>
+
+After you submit a round, the transcript keeps a right-aligned `Grill Q&A · Answered` bubble with every question and the answer you gave; skipped questions are marked. It is derived from the round's tool call and result instead of being stored as a message, so it survives reloads, session switches and other browsers, stays visible while process groups are folded, and is not sent to the model. Rounds answered before the upgrade show up the same way.
+
+### Read a question's full content
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ZYL-star-source/dsh-grill-deck/main/docs/screenshots/answer-detail.png" alt="Clicking a question in the answered bubble opens a floating panel with the question detail, every option and its trade-off, and the recorded answer" width="880" />
+</p>
+
+Click a question in the bubble to open a floating panel with the full question detail, every option and its trade-off, and the answer you gave. The question text is tinted so the row reads as clickable. Escape, a click outside, scrolling, or a window resize closes the panel. On DSH builds without the conversation-node API the bubble is skipped and the tool-call row keeps its inline answer list.
+
 ## Configuration
 
 <p align="center">
@@ -40,6 +56,8 @@ The mode is per session: with one conversation in interview mode, another conver
 </p>
 
 The plugin's interface language comes from two places: a user preference in the settings page, and a deployment default in a patch layer. The user preference wins; DSH hot-reloads the patch layer, but a saved preference still overrides it.
+
+The preference route runs behind DSH's browser trust fence (`connection.requestRejection`): Host/Origin checks plus the signed browser-session cookie, so a page opened elsewhere receives 401 or 403. On older DSH builds without that service the plugin falls back to its own same-origin check.
 
 | Value | Dropdown options |
 |---|---|
