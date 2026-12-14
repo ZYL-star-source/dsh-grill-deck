@@ -404,6 +404,23 @@ function apply(ctx, config) {
   // 只在本次进程内有效；重启后这里为空，但历史里已经留下了上次的「停」指令。
   const disarmed = new Set();
   const agentSkills = new Map(); // sessionId -> dispose
+  // 会话投影：先于 agent 回放注册，客户端订阅当前武装模式（随会话日志回放）。
+  // DSH 0.3 起 register 返回「可 await 的 handle，同时自身仍是释放器」；0.2 只返回
+  // disposer。读状态优先用 handle.stateOf（0.3 的新 API），拿不到时退回服务上的
+  // stateOf（0.2 的 API，0.3 仍保留但标记弃用）。
+  let projectionHandle;
+  const projectionReady = (async () => {
+    try {
+      const registered = ctx.sessionProjections.register(grillModeProjectionDefinition);
+      if (typeof registered === 'function') disposers.push(registered);
+      const handle = await registered;
+      if (handle !== null && typeof handle === 'object' && typeof handle.stateOf === 'function') {
+        projectionHandle = handle;
+      }
+    } catch (error) {
+      ctx.logger.warn('dsh-grill-deck: failed to register the grillMode projection: %o', error);
+    }
+  })();
   // 部署默认值；用户在设置页存下的偏好压过它
   const deploymentLanguage = config === undefined || config.optionsLanguage === undefined
     ? 'auto'
@@ -443,12 +460,15 @@ function apply(ctx, config) {
   }
 
   // 从会话日志回放武装状态：使行为态（内存表）与显示态（投影）在重启后保持一致
-  function rearmFromLog(agent) {
+  async function rearmFromLog(agent) {
     const session = agent && agent.session;
     if (session === undefined || armed.has(agent.id)) return;
     let state;
     try {
-      state = ctx.sessionProjections.stateOf(session, 'grillMode');
+      await projectionReady;
+      state = projectionHandle !== undefined
+        ? projectionHandle.stateOf(session)
+        : ctx.sessionProjections.stateOf(session, 'grillMode');
     } catch (error) {
       ctx.logger.warn('dsh-grill-deck: failed to replay the armed mode from the session log: %o', error);
       return;
@@ -463,10 +483,6 @@ function apply(ctx, config) {
   for (const skill of skillRegistrations()) {
     disposers.push(ctx.skills.register(skill));
   }
-
-  // 1.5) 会话投影：先于 agent 回放注册，客户端订阅显示当前武装模式（随会话日志回放）
-  const unregisterProjection = ctx.sessionProjections.register(grillModeProjectionDefinition);
-  if (typeof unregisterProjection === 'function') disposers.push(unregisterProjection);
 
   // 1.6) 选项语言偏好：浏览器半边的设置页（settings.section）通过这条路由读写。
   // webServer 只在 Web 部署里存在（headless/TUI 没有），所以用 ctx.inject 做可选依赖，
@@ -532,12 +548,12 @@ function apply(ctx, config) {
   // 2) 已存在的 agent 立即注册并回放武装状态；后续 agent 在 agent/created 里处理
   for (const agent of ctx.agents.list()) {
     registerSkillsForAgent(agent);
-    rearmFromLog(agent);
+    rearmFromLog(agent).catch(() => {});
   }
   disposers.push(ctx.on('agent/created', (payload) => {
     const agent = payload && payload.agent;
     registerSkillsForAgent(agent);
-    rearmFromLog(agent);
+    rearmFromLog(agent).catch(() => {});
   }));
   disposers.push(ctx.on('agent/disposed', (payload) => {
     const id = payload && payload.agent ? payload.agent.id : undefined;
